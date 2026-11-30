@@ -5,7 +5,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
 
-def export_workbook(path, candidates, summary=None, pages=None):
+def export_workbook(path, candidates, summary=None, pages=None, input_values=None):
     wb = Workbook()
     inputs = wb.active
     inputs.title = "Inputs"
@@ -26,10 +26,15 @@ def export_workbook(path, candidates, summary=None, pages=None):
     ]
     for row in input_rows:
         inputs.append(row)
+    for row_index, row in enumerate(input_rows, start=2):
+        if input_values and row[0] in input_values and input_values[row[0]] is not None:
+            inputs.cell(row=row_index, column=2, value=input_values[row[0]])
+        if input_values and input_values.get("Currency"):
+            inputs.cell(row=row_index, column=3, value=input_values["Currency"])
 
     val = wb.create_sheet("Valuation")
     val.append(["Metric", "Calculated value", "Formula / condition"])
-    val.append(["Enterprise Value", '=IF(OR(Inputs!B2="",Inputs!B3="",Inputs!B4="",Inputs!B5="",Inputs!B6=""),"",Inputs!B2+Inputs!B3+Inputs!B5+Inputs!B6-Inputs!B4+IF(Inputs!B8=1,IF(Inputs!B7="","",Inputs!B7),0))',
+    val.append(["Enterprise Value", '=IF(OR(Inputs!B2="",Inputs!B3="",Inputs!B4="",Inputs!B5="",Inputs!B6="",AND(Inputs!B8=1,Inputs!B7="")),"",Inputs!B2+Inputs!B3+Inputs!B5+Inputs!B6-Inputs!B4+IF(Inputs!B8=1,Inputs!B7,0))',
                  "Market cap + debt + NCI + preferred equity - cash; leases included only when switch=1"])
     val.append(["P/E", '=IF(OR(Inputs!B2="",Inputs!B9="",Inputs!B9<=0),"",Inputs!B2/Inputs!B9)',
                  "Not calculated for missing or non-positive attributable earnings"])

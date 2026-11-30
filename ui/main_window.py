@@ -3,7 +3,7 @@ from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QFrame, QLabel, QPushButton, QVBoxLayout, QHBoxLayout,
     QStackedWidget, QFileDialog, QMessageBox, QTableWidget, QTableWidgetItem,
-    QProgressBar, QDoubleSpinBox, QComboBox, QFormLayout, QHeaderView
+    QProgressBar, QDoubleSpinBox, QComboBox, QFormLayout, QHeaderView, QCheckBox
 )
 from config import OUTPUT_DIR
 from core.pdf_parser import extract_pdf_pages, pdf_needs_ocr
@@ -23,7 +23,7 @@ class PdfWorker(QThread):
         self.path = path
     def run(self):
         try:
-            pages = extract_pdf_pages(self.path)
+            pages = extract_pdf_pages(self.path, ocr=True)
             candidates = find_candidates(pages, self.path)
             ocr_pages = pdf_needs_ocr(pages)
             self.finished_data.emit(pages, candidates, ocr_pages)
@@ -192,16 +192,22 @@ class MainWindow(QMainWindow):
         panel, pl = self.panel("Market valuation", "All monetary inputs must be entered in the same currency and base unit.")
         form = QFormLayout()
         self.currency = QComboBox(); self.currency.addItems(["RUB", "USD", "EUR", "CNY", "KZT", "Other"])
-        self.market_cap = QDoubleSpinBox(); self.market_cap.setMaximum(1e18); self.market_cap.setDecimals(2); self.market_cap.setGroupSeparatorShown(True)
-        self.debt = QDoubleSpinBox(); self.debt.setMaximum(1e18); self.debt.setDecimals(2); self.debt.setGroupSeparatorShown(True)
-        self.cash = QDoubleSpinBox(); self.cash.setMaximum(1e18); self.cash.setDecimals(2); self.cash.setGroupSeparatorShown(True)
-        self.nci = QDoubleSpinBox(); self.nci.setMaximum(1e18); self.nci.setDecimals(2); self.nci.setGroupSeparatorShown(True)
-        self.net_income = QDoubleSpinBox(); self.net_income.setRange(-1e18, 1e18); self.net_income.setDecimals(2); self.net_income.setGroupSeparatorShown(True)
+        self.market_cap = self._optional_spin()
+        self.debt = self._optional_spin()
+        self.cash = self._optional_spin()
+        self.nci = self._optional_spin()
+        self.preferred_equity = self._optional_spin()
+        self.lease_liabilities = self._optional_spin()
+        self.include_leases = QCheckBox("Include IFRS 16 lease liabilities in EV")
+        self.net_income = QDoubleSpinBox(); self.net_income.setRange(-1e18, 1e18); self.net_income.setDecimals(2); self.net_income.setGroupSeparatorShown(True); self.net_income.setSpecialValueText("Not provided"); self.net_income.setValue(-1e18)
         form.addRow("Reporting / valuation currency", self.currency)
         form.addRow("Market capitalization", self.market_cap)
         form.addRow("Financial debt", self.debt)
         form.addRow("Cash and cash equivalents", self.cash)
-        form.addRow("Non-controlling interests", self.nci)
+        form.addRow("Non-controlling interests (enter 0 only if nil)", self.nci)
+        form.addRow("Preferred equity (enter 0 only if nil)", self.preferred_equity)
+        form.addRow("Lease liabilities (separate IFRS 16 balance)", self.lease_liabilities)
+        form.addRow(self.include_leases)
         form.addRow("Net income attributable to parent", self.net_income)
         pl.addLayout(form)
         calc = QPushButton("Calculate EV and P/E"); calc.setObjectName("Primary"); calc.clicked.connect(self.calculate_valuation)
@@ -216,9 +222,9 @@ class MainWindow(QMainWindow):
 
         nrv_panel, nl = self.panel("NRV — IAS 2", "Net realizable value = estimated selling price − costs to complete − costs to sell.")
         nrv_form = QFormLayout()
-        self.selling_price = QDoubleSpinBox(); self.selling_price.setMaximum(1e18); self.selling_price.setGroupSeparatorShown(True)
-        self.completion_cost = QDoubleSpinBox(); self.completion_cost.setMaximum(1e18); self.completion_cost.setGroupSeparatorShown(True)
-        self.selling_cost = QDoubleSpinBox(); self.selling_cost.setMaximum(1e18); self.selling_cost.setGroupSeparatorShown(True)
+        self.selling_price = self._optional_spin()
+        self.completion_cost = self._optional_spin()
+        self.selling_cost = self._optional_spin()
         nrv_form.addRow("Estimated selling price", self.selling_price)
         nrv_form.addRow("Costs to complete", self.completion_cost)
         nrv_form.addRow("Costs to sell", self.selling_cost)
@@ -234,7 +240,7 @@ class MainWindow(QMainWindow):
         page = QWidget(); lay = QVBoxLayout(page)
         lay.addWidget(self.page_heading("Settings", "Local application preferences."))
         panel, pl = self.panel("Processing", "The initial desktop build runs without a cloud service.")
-        pl.addWidget(QLabel("OCR: not integrated yet; image-only pages are flagged and excluded from automatic extraction."))
+        pl.addWidget(QLabel("OCR: optional local Tesseract OCR for scanned pages; install Tesseract and rus/eng language packs."))
         pl.addWidget(QLabel("LLM extraction: planned; local model support can be added"))
         pl.addWidget(QLabel("Market data: manual input in this build; MOEX integration planned"))
         pl.addWidget(QLabel(f"Excel output folder: {OUTPUT_DIR}"))
@@ -266,9 +272,9 @@ class MainWindow(QMainWindow):
         self.status_label.setText(f"Completed: {len(pages)} pages, {len(candidates)} labelled numeric facts extracted. Review required before valuation.")
         note = f"Pages: {len(pages)}. Candidate rows: {len(candidates)}."
         if ocr_pages:
-            note += " Image-only pages (OCR/manual review required): " + ", ".join(map(str, ocr_pages)) + ". These pages are not parsed automatically."
+            note += " Pages still requiring OCR/manual review: " + ", ".join(map(str, ocr_pages)) + "."
         else:
-            note += " No image-only pages detected by the text-density check."
+            note += " No pages remain below the text-density threshold after extraction/OCR."
         self.doc_info.setText(note)
         self.data_table.setRowCount(len(candidates))
         for r, item in enumerate(candidates):
@@ -283,15 +289,40 @@ class MainWindow(QMainWindow):
         self.status_label.setText("PDF processing failed.")
         QMessageBox.critical(self, "PDF processing error", message)
 
+    @staticmethod
+    def _optional_spin():
+        spin = QDoubleSpinBox()
+        spin.setRange(-1, 1e18)
+        spin.setDecimals(2)
+        spin.setGroupSeparatorShown(True)
+        spin.setSpecialValueText("Not provided")
+        spin.setValue(-1)
+        return spin
+
+    @staticmethod
+    def _optional_value(spin):
+        return None if spin.value() == spin.minimum() else spin.value()
+
     def calculate_valuation(self):
-        ev = calculate_ev(self.market_cap.value(), self.debt.value(), self.cash.value(), self.nci.value())
-        pe = calculate_pe(self.market_cap.value(), self.net_income.value())
-        self.ev_result.setText(f"EV: {ev:,.2f} {self.currency.currentText()}")
+        try:
+            ev = calculate_ev(self._optional_value(self.market_cap), self._optional_value(self.debt),
+                self._optional_value(self.cash), nci=self._optional_value(self.nci),
+                preferred_equity=self._optional_value(self.preferred_equity),
+                lease_liabilities=self._optional_value(self.lease_liabilities),
+                include_leases=self.include_leases.isChecked())
+            self.ev_result.setText(f"EV: {ev:,.2f} {self.currency.currentText()}")
+        except ValueError as exc:
+            self.ev_result.setText(f"EV: не рассчитан — {exc}")
+        pe = calculate_pe(self._optional_value(self.market_cap), self._optional_value(self.net_income))
         self.pe_result.setText(f"P/E: {pe:,.2f}x" if pe is not None else "P/E: не рассчитывается (прибыль ≤ 0 или нет данных)")
 
     def calculate_nrv_value(self):
-        value = calculate_nrv(self.selling_price.value(), self.completion_cost.value(), self.selling_cost.value())
-        self.nrv_result.setText(f"NRV: {value:,.2f} {self.currency.currentText()}")
+        try:
+            value = calculate_nrv(self._optional_value(self.selling_price),
+                self._optional_value(self.completion_cost), self._optional_value(self.selling_cost))
+            self.nrv_result.setText(f"NRV: {value:,.2f} {self.currency.currentText()}")
+        except ValueError as exc:
+            self.nrv_result.setText(f"NRV: не рассчитан — {exc}")
 
     def closeEvent(self, event):
         if hasattr(self, "worker") and self.worker.isRunning():
@@ -307,10 +338,18 @@ class MainWindow(QMainWindow):
             return
         if not path.lower().endswith(".xlsx"):
             path += ".xlsx"
-        summary = [
-            ["EV", calculate_ev(self.market_cap.value(), self.debt.value(), self.cash.value(), self.nci.value()), self.currency.currentText(), "Market cap + debt + NCI - cash"],
-            ["P/E", calculate_pe(self.market_cap.value(), self.net_income.value()), "multiple", "Market cap / attributable net income"],
-            ["NRV", calculate_nrv(self.selling_price.value(), self.completion_cost.value(), self.selling_cost.value()), self.currency.currentText(), "Selling price - costs to complete - costs to sell"],
-        ]
-        export_workbook(path, self.candidates, summary=summary, pages=self.pages_data)
+        input_values = {
+            "Market capitalization": self._optional_value(self.market_cap),
+            "Financial debt": self._optional_value(self.debt),
+            "Cash and cash equivalents": self._optional_value(self.cash),
+            "Non-controlling interests": self._optional_value(self.nci),
+            "Preferred equity": self._optional_value(self.preferred_equity),
+            "Lease liabilities": self._optional_value(self.lease_liabilities),
+            "Include lease liabilities in EV? (1=yes, 0=no)": 1 if self.include_leases.isChecked() else 0,
+            "Net income attributable to parent": self._optional_value(self.net_income),
+            "Estimated selling price": self._optional_value(self.selling_price),
+            "Costs to complete": self._optional_value(self.completion_cost),
+            "Costs to sell": self._optional_value(self.selling_cost),
+        }
+        export_workbook(path, self.candidates, pages=self.pages_data, input_values=input_values)
         QMessageBox.information(self, "Export complete", f"Excel workbook saved:\n{path}")
