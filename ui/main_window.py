@@ -350,6 +350,7 @@ class MainWindow(QMainWindow):
             "Estimated selling price": self._optional_value(self.selling_price),
             "Costs to complete": self._optional_value(self.completion_cost),
             "Costs to sell": self._optional_value(self.selling_cost),
+            "Currency": self.currency.currentText(),
         }
         export_workbook(path, self.candidates, pages=self.pages_data, input_values=input_values)
         QMessageBox.information(self, "Export complete", f"Excel workbook saved:\n{path}")
