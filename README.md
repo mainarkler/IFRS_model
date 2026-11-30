@@ -39,6 +39,10 @@ python main.py
 
 This remains a deterministic first-pass extractor, not a fully general IFRS parser. Complex multi-column statements, note tables, rotated pages and scanned tables may require manual review. Camelot is included as a dependency for future table extraction integration; it is not yet wired into every extraction path. The current GUI still needs integration with project management, editable fact review and complete valuation-input provenance. A Windows executable build and validation against the EuroTrans 1H2026 control PDF have not yet been verified.
 
+## Build Windows executable
+
+Install dependencies and run `build_windows.bat`. PyInstaller writes the distributable into `dist/IFRSAnalyzer/` (one-folder build, including Qt runtime files).
+
 ## Test
 
 ```bash

@@ -42,16 +42,23 @@ def _metric(label):
 
 def _periods(text):
     low = text.lower()
-    if "на 30 июня" in low and "на 31 декабря" in low:
-        return ["30.06.2026", "31.12.2025"]
-    if "за шестимесячный период" in low or "за 6 месяцев" in low or "за шесть месяцев" in low:
-        return ["1П 2026", "1П 2025"]
-    if "за девятимесячный период" in low or "за 9 месяцев" in low:
-        return ["9М 2026", "9М 2025"]
-    if "за трехмесячный период" in low or "за 3 месяца" in low:
-        return ["1К 2026", "1К 2025"]
+    years = sorted({int(y) for y in re.findall(r"\b(?:19|20)\d{2}\b", text)}, reverse=True)
+    current = years[0] if years else None
+    comparative = years[1] if len(years) > 1 else (current - 1 if current else None)
     if "на 30 июня" in low:
-        return ["30.06.2026", "31.12.2025"]
+        return [f"30.06.{current}" if current else "Период не определен",
+                f"31.12.{comparative}" if comparative else "Сравнительный период не определен"]
+    if any(x in low for x in ("за шестимесячный период", "за 6 месяцев", "за шесть месяцев")):
+        return [f"1П {current}" if current else "Период не определен",
+                f"1П {comparative}" if comparative else "Сравнительный период не определен"]
+    if any(x in low for x in ("за девятимесячный период", "за 9 месяцев", "за девять месяцев")):
+        return [f"9М {current}" if current else "Период не определен",
+                f"9М {comparative}" if comparative else "Сравнительный период не определен"]
+    if any(x in low for x in ("за трехмесячный период", "за 3 месяца", "за три месяца")):
+        return [f"3М {current}" if current else "Период не определен",
+                f"3М {comparative}" if comparative else "Сравнительный период не определен"]
+    if current and comparative:
+        return [str(current), str(comparative)]
     return ["Период не определен", "Сравнительный период не определен"]
 
 
@@ -92,5 +99,22 @@ def find_candidates(pages, pdf_path=None):
                                 "page": page["page"], "source_text": pending + " | " + " | ".join(cells),
                                 "status": "extracted_needs_review" if unit.multiplier else "needs_unit_confirmation"})
                 pending = ""
-        # Do not scrape arbitrary numbers from prose: geometry parser is authoritative for table rows.
+        # OCR text has no original PDF word geometry; use conservative labelled-line parsing.
+        if page.get("ocr_used"):
+            for line in text.splitlines():
+                line = line.strip()
+                metric = _metric(line)
+                if not metric:
+                    continue
+                tokens = re.findall(r"(?<!\w)\(?[-+]?\d+(?:[ \u00a0]\d{3})*(?:[,.]\d+)?\)?(?!\w)", line)
+                parsed = [_parse_number(token) for token in tokens]
+                parsed = [value for value in parsed if value is not None]
+                for idx, value in enumerate(parsed[:2]):
+                    results.append({"metric": metric, "label_raw": line[:250], "value": value,
+                        "period": periods[min(idx, 1)], "currency": unit.currency,
+                        "unit": unit.unit, "multiplier": unit.multiplier,
+                        "normalized_value": value * unit.multiplier if unit.multiplier else None,
+                        "page": page["page"], "source_text": line,
+                        "status": "ocr_needs_review"})
+        # Do not scrape arbitrary numbers from prose: only recognized metric-labelled OCR lines are considered.
     return results
