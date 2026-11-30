@@ -1,13 +1,32 @@
+"""PDF text, geometry and optional local OCR extraction."""
 import fitz
 
 
-def extract_pdf_pages(pdf_path: str):
+def extract_pdf_pages(pdf_path: str, ocr: bool = False, languages: str = "rus+eng", dpi: int = 250):
     pages = []
     with fitz.open(pdf_path) as doc:
         for index, page in enumerate(doc):
             text = page.get_text("text") or ""
-            pages.append({"page": index + 1, "text": text, "width": float(page.rect.width),
-                          "height": float(page.rect.height), "is_image_only": len(text.strip()) < 30})
+            ocr_used = False
+            ocr_error = None
+            if ocr and len(text.strip()) < 30:
+                try:
+                    from core.ocr import image_to_text
+                    pix = page.get_pixmap(matrix=fitz.Matrix(dpi / 72, dpi / 72), alpha=False)
+                    import io
+                    from PIL import Image
+                    image = Image.open(io.BytesIO(pix.tobytes("png")))
+                    recognized = image_to_text(image, languages=languages)
+                    if recognized.strip():
+                        text = recognized
+                        ocr_used = True
+                except Exception as exc:
+                    ocr_error = str(exc)
+            pages.append({
+                "page": index + 1, "text": text, "width": float(page.rect.width),
+                "height": float(page.rect.height), "is_image_only": len(text.strip()) < 30,
+                "ocr_used": ocr_used, "ocr_error": ocr_error,
+            })
     return pages
 
 
