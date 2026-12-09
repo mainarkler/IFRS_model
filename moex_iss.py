@@ -35,7 +35,7 @@ def search_securities(query, limit=100):
     for row in _rows(payload, "securities"):
         issuer_title = row.get("emitent_title") or ""
         actual = norm(issuer_title)
-        if not actual or (actual != expected and expected not in actual and actual not in expected):
+        if not actual or actual != expected:
             continue
         board = str(row.get("primary_boardid") or row.get("marketprice_boardid") or "").upper()
         group = str(row.get("group") or "").lower()
