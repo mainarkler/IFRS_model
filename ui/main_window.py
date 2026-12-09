@@ -2,6 +2,8 @@ from pathlib import Path
 from datetime import datetime
 import math
 from PySide6.QtCore import QThread, Signal
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
+from matplotlib.figure import Figure
 from PySide6.QtWidgets import (QMainWindow,QWidget,QFrame,QLabel,QPushButton,QVBoxLayout,QHBoxLayout,QStackedWidget,QFileDialog,QMessageBox,QTableWidget,QTableWidgetItem,QProgressBar,QLineEdit,QComboBox,QFormLayout,QHeaderView,QCheckBox)
 from config import OUTPUT_DIR
 from core.pdf_parser import extract_pdf_pages,pdf_needs_ocr
@@ -97,13 +99,16 @@ class MainWindow(QMainWindow):
             b=QPushButton(title+" CSV/XLSX"); b.clicked.connect(lambda checked=False,k=kind:self.import_debt(k)); bar.addWidget(b)
         l.addLayout(bar); self.debt_status=QLabel("Загрузите подготовленный реестр. Данные не генерируются автоматически."); l.addWidget(self.debt_status)
         self.debt_cols=["Тип","Название","ISIN / ID","Дата погашения","Номинал","Валюта","Остаток долга","Купон, %","Источник"]; self.debt_table=self.table(self.debt_cols); l.addWidget(self.debt_table)
-        l.addWidget(QLabel("График погашения (сумма непогашенного номинала)")); self.maturity_table=self.table(["Год","Валюта","Сумма","Выпусков"]); l.addWidget(self.maturity_table)
+        l.addWidget(QLabel("График погашения по годам и валютам"))
+        self.debt_figure=Figure(figsize=(8,3)); self.debt_canvas=FigureCanvas(self.debt_figure); l.addWidget(self.debt_canvas)
+        self.maturity_table=self.table(["Год","Валюта","Сумма","Выпусков"]); l.addWidget(self.maturity_table)
         b=QPushButton("Экспорт публичного долга в CSV"); b.clicked.connect(lambda:self.export_csv("Публичный долг",self.debt_rows)); l.addWidget(b); return p
     def stocks_page(self):
         p=QWidget(); l=QVBoxLayout(p); l.addWidget(self.heading("Акции и торги","История цены закрытия и объёма торгов. Загрузка через внешний провайдер или импорт файла."))
         bar=QHBoxLayout(); self.ticker=self.edit("Тикер, например SBER.ME или AAPL"); bar.addWidget(self.ticker); b=QPushButton("Загрузить историю"); b.clicked.connect(self.fetch_stocks); bar.addWidget(b); imp=QPushButton("Импорт CSV/XLSX"); imp.clicked.connect(self.import_stocks); bar.addWidget(imp); l.addLayout(bar)
         self.stock_status=QLabel("Котировки доступны при поддержке тикера внешним провайдером."); l.addWidget(self.stock_status)
-        self.stock_cols=["Дата","Цена закрытия","Объём торгов","Источник","Тикер","Получено UTC"]; self.stock_table=self.table(self.stock_cols); l.addWidget(self.stock_table)
+        self.stock_cols=["Дата","Цена закрытия","Объём торгов","Источник","Тикер","Получено UTC"]; self.stock_figure=Figure(figsize=(8,3)); self.stock_canvas=FigureCanvas(self.stock_figure); l.addWidget(self.stock_canvas)
+        self.stock_table=self.table(self.stock_cols); l.addWidget(self.stock_table)
         b=QPushButton("Экспорт акций в CSV"); b.clicked.connect(lambda:self.export_csv("Акции",self.stock_rows)); l.addWidget(b); return p
     def export_page(self):
         p=QWidget(); l=QVBoxLayout(p); l.addWidget(self.heading("Экспорт данных","Выгрузка всех доступных разделов в одну книгу или отдельного раздела в CSV."))
@@ -175,21 +180,46 @@ class MainWindow(QMainWindow):
             except ValueError:continue
             key=(year,str(r.get("Валюта") or "не указана")); totals[key]=totals.get(key,[0,0]); totals[key][0]+=amount; totals[key][1]+=1
         rows=[{"Год":k[0],"Валюта":k[1],"Сумма":v[0],"Выпусков":v[1]} for k,v in sorted(totals.items())]
-        self.fill(self.maturity_table,rows,["Год","Валюта","Сумма","Выпусков"]); self.debt_status.setText(f"Выпусков: {len(self.debt_rows)}. Суммы агрегированы по году и валюте.")
+        self.fill(self.maturity_table,rows,["Год","Валюта","Сумма","Выпусков"])
+        self.debt_figure.clear(); ax=self.debt_figure.add_subplot(111)
+        currencies=sorted({k[1] for k in totals}); years=sorted({k[0] for k in totals})
+        width=0.8/max(len(currencies),1)
+        for idx,currency in enumerate(currencies):
+            vals=[totals.get((year,currency),[0,0])[0] for year in years]
+            ax.bar([y+(idx-(len(currencies)-1)/2)*width for y in range(len(years))],vals,width=width,label=currency)
+        ax.set_xticks(range(len(years))); ax.set_xticklabels(years); ax.set_ylabel("Сумма погашения (номинал)")
+        ax.set_title("Годовой график погашения"); ax.grid(axis="y",alpha=.25)
+        if currencies: ax.legend()
+        self.debt_figure.tight_layout(); self.debt_canvas.draw()
+        self.debt_status.setText(f"Выпусков: {len(self.debt_rows)}. Суммы агрегированы по году и валюте.")
     def import_stocks(self):
         path,_=QFileDialog.getOpenFileName(self,"История торгов","","CSV/XLSX (*.csv *.xlsx)")
         if not path:return
         try:
             from exporters.data_exporter import read_tabular_file
             self.stock_rows=[{"Дата":r.get("Дата",r.get("Date")),"Цена закрытия":r.get("Цена закрытия",r.get("Close")),"Объём торгов":r.get("Объём торгов",r.get("Volume")),"Источник":Path(path).name,"Тикер":self.ticker.text(),"Получено UTC":""} for r in read_tabular_file(path)]
-            self.fill(self.stock_table,self.stock_rows,self.stock_cols); self.stock_status.setText("Загружено строк: "+str(len(self.stock_rows)))
+            self.fill(self.stock_table,self.stock_rows,self.stock_cols); self.draw_stock_chart(); self.stock_status.setText("Загружено строк: "+str(len(self.stock_rows)))
         except Exception as e:QMessageBox.critical(self,"Ошибка импорта",str(e))
     def fetch_stocks(self):
         ticker=self.ticker.text().strip()
         if not ticker:QMessageBox.information(self,"Тикер не указан","Введите тикер.");return
         try:
-            self.stock_rows=fetch_yahoo_history(ticker); self.fill(self.stock_table,self.stock_rows,self.stock_cols); self.stock_status.setText("Получено наблюдений: "+str(len(self.stock_rows))+" • источник Yahoo Finance")
+            self.stock_rows=fetch_yahoo_history(ticker); self.fill(self.stock_table,self.stock_rows,self.stock_cols); self.draw_stock_chart(); self.stock_status.setText("Получено наблюдений: "+str(len(self.stock_rows))+" • источник Yahoo Finance")
         except Exception as e:QMessageBox.warning(self,"Котировки недоступны",str(e))
+    def draw_stock_chart(self):
+        self.stock_figure.clear(); ax=self.stock_figure.add_subplot(111)
+        rows=sorted(self.stock_rows,key=lambda r:str(r.get("Дата") or ""))
+        dates=[]; prices=[]; volumes=[]
+        for r in rows:
+            try:
+                dates.append(str(r.get("Дата",""))[:10]); prices.append(float(str(r.get("Цена закрытия")).replace(",","."))); volumes.append(float(str(r.get("Объём торгов") or 0).replace(",",".")))
+            except (TypeError,ValueError): continue
+        if dates:
+            ax.plot(dates,prices,label="Цена закрытия"); ax.set_ylabel("Цена"); ax.tick_params(axis="x",labelrotation=45)
+            ax2=ax.twinx(); ax2.bar(dates,volumes,alpha=.18,label="Объём"); ax2.set_ylabel("Объём торгов")
+            ax.set_title("Динамика цены и объёма торгов"); ax.grid(alpha=.2); ax.legend(loc="upper left"); ax2.legend(loc="upper right")
+        else: ax.text(.5,.5,"Нет числовых наблюдений для графика",ha="center",va="center")
+        self.stock_figure.tight_layout(); self.stock_canvas.draw()
     def sections(self):
         return {"Извлечённые данные":self.fact_rows(),"Оценка":self.valuation_rows,"Публичный долг":self.debt_rows,"Погашение долга":[{k:self.maturity_table.item(i,j).text() if self.maturity_table.item(i,j) else "" for j,k in enumerate(["Год","Валюта","Сумма","Выпусков"])} for i in range(self.maturity_table.rowCount())],"Акции":self.stock_rows}
     def export_all(self):

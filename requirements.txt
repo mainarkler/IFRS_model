@@ -10,3 +10,4 @@ camelot-py>=0.11
 pytest>=8.0
 pyinstaller>=6.8
 yfinance>=0.2.40
+matplotlib>=3.8
