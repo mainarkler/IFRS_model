@@ -5,18 +5,18 @@ from PySide6.QtCore import Qt
 from moex_iss import search_securities, fetch_history
 
 def detect_issuer(pages):
-    text = "\\n".join((p.get("text") or "") for p in (pages or [])[:4])
+    text = "\n".join((p.get("text") or "") for p in (pages or [])[:4])
     patterns = [
-        r"(?im)^.{0,30}(?:Публичное акционерное общество|ПАО)\\s+[^\\n]{3,140}",
-        r"(?im)^.{0,30}(?:Акционерное общество|АО)\\s+[^\\n]{3,140}",
-        r"(?im)^.{0,30}(?:Public Joint Stock Company|PJSC|Joint Stock Company|JSC)\\s+[^\\n]{3,140}",
+        r"(?im)^.{0,30}(?:Публичное акционерное общество|ПАО)\s+[^\n]{3,140}",
+        r"(?im)^.{0,30}(?:Акционерное общество|АО)\s+[^\n]{3,140}",
+        r"(?im)^.{0,30}(?:Public Joint Stock Company|PJSC|Joint Stock Company|JSC)\s+[^\n]{3,140}",
     ]
     for pattern in patterns:
         match = re.search(pattern, text)
         if match:
-            return re.sub(r"\\s+", " ", match.group(0)).strip(" .,:;")[:140]
+            return re.sub(r"\s+", " ", match.group(0)).strip(" .,:;")[:140]
     for line in text.splitlines():
-        line = re.sub(r"\\s+", " ", line).strip(" .,:;")
+        line = re.sub(r"\s+", " ", line).strip(" .,:;")
         if len(line) >= 5 and not re.search(r"(?i)(финансовая отч[её]тность|financial statements|содержание|contents|мсфо|ifrs)", line):
             return line[:140]
     return ""
