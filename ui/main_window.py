@@ -296,6 +296,11 @@ class MainWindow(QMainWindow):
         except Exception as e:QMessageBox.critical(self,"Ошибка импорта",str(e))
     def fetch_stocks(self):
         ticker=self.ticker.text().strip()
+        if not self.pages_data or not self.active_issuer:
+            QMessageBox.information(self,"Нет компании","Сначала загрузите МСФО-отчётность и выполните поиск бумаг этой компании.");return
+        allowed={str(x.get("secid","")).upper() for x in self.security_rows}
+        if ticker.upper() not in allowed:
+            QMessageBox.warning(self,"Тикер не подтверждён","Котировки разрешены только для SECID, найденных в списке бумаг эмитента загруженной отчётности.");return
         if not ticker:QMessageBox.information(self,"Тикер не указан","Введите тикер.");return
         try:
             self.stock_rows=fetch_yahoo_history(ticker); self.fill(self.stock_table,self.stock_rows,self.stock_cols); self.draw_stock_chart(); self.stock_status.setText("Получено наблюдений: "+str(len(self.stock_rows))+" • источник Yahoo Finance")
