@@ -213,7 +213,7 @@ class MainWindow(QMainWindow):
         if issuer:
             self.issuer_query.setText(issuer)
             self.search_status.setText('Из PDF распознано название эмитента: '+issuer+'. Нажмите «Искать в интернете и на MOEX».')
-        self.navigate(2)
+        self.navigate(6 if issuer else 2)
     def pdf_failed(self,msg):
         self.progress.setRange(0,1); QMessageBox.critical(self,"Ошибка PDF",msg)
     def fact_rows(self):

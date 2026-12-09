@@ -10,6 +10,7 @@ class _DDGParser(HTMLParser):
         super().__init__()
         self.items=[]
         self.current=None
+        self.last_item=None
         self.capture_title=False
         self.capture_snippet=False
     def handle_starttag(self,tag,attrs):
@@ -17,16 +18,19 @@ class _DDGParser(HTMLParser):
         if tag=="a" and "result__a" in cls:
             self.current={"url":attrs.get("href",""),"title":"","snippet":""}
             self.capture_title=True
-        elif tag in ("a","div") and "result__snippet" in cls and self.current is not None:
-            self.capture_snippet=True
+        elif tag in ("a","div") and "result__snippet" in cls:
+            self.last_item=self.items[-1] if self.items else self.current
+            self.capture_snippet=self.last_item is not None
     def handle_data(self,data):
-        if self.current is None: return
-        if self.capture_title: self.current["title"]+=data
-        elif self.capture_snippet: self.current["snippet"]+=data
+        if self.capture_title and self.current is not None:
+            self.current["title"]+=data
+        elif self.capture_snippet and self.last_item is not None:
+            self.last_item["snippet"]+=data
     def handle_endtag(self,tag):
         if tag=="a" and self.capture_title and self.current is not None:
             self.current["title"]=re.sub(r"\s+"," ",self.current["title"]).strip()
             self.items.append(self.current)
+            self.last_item=self.current
             self.current=None
             self.capture_title=False
         elif tag=="div" and self.capture_snippet:
