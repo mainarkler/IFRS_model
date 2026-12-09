@@ -27,7 +27,16 @@ def search_securities(query, limit=100):
         raise ValueError("Введите не менее 3 символов для поиска MOEX.")
     payload = _get("securities.json", {"q": query, "limit": limit})
     result = []
+    def norm(value):
+        import re
+        value = str(value or "").lower().replace("ё", "е")
+        return re.sub(r"[^a-zа-я0-9]", "", value)
+    expected = norm(query)
     for row in _rows(payload, "securities"):
+        issuer_title = row.get("emitent_title") or ""
+        actual = norm(issuer_title)
+        if not actual or (actual != expected and expected not in actual and actual not in expected):
+            continue
         board = str(row.get("primary_boardid") or row.get("marketprice_boardid") or "").upper()
         group = str(row.get("group") or "").lower()
         kind = str(row.get("type") or "").lower()
