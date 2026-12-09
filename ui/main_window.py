@@ -1,356 +1,209 @@
 from pathlib import Path
-from PySide6.QtCore import Qt, QThread, Signal
-from PySide6.QtWidgets import (
-    QMainWindow, QWidget, QFrame, QLabel, QPushButton, QVBoxLayout, QHBoxLayout,
-    QStackedWidget, QFileDialog, QMessageBox, QTableWidget, QTableWidgetItem,
-    QProgressBar, QDoubleSpinBox, QComboBox, QFormLayout, QHeaderView, QCheckBox
-)
+from datetime import datetime
+import math
+from PySide6.QtCore import QThread, Signal
+from PySide6.QtWidgets import (QMainWindow,QWidget,QFrame,QLabel,QPushButton,QVBoxLayout,QHBoxLayout,QStackedWidget,QFileDialog,QMessageBox,QTableWidget,QTableWidgetItem,QProgressBar,QLineEdit,QComboBox,QFormLayout,QHeaderView,QCheckBox)
 from config import OUTPUT_DIR
-from core.pdf_parser import extract_pdf_pages, pdf_needs_ocr
+from core.pdf_parser import extract_pdf_pages,pdf_needs_ocr
 from core.ifrs_classifier import find_candidates
-from core.unit_normalizer import detect_unit
-from exporters.excel_exporter import export_workbook
+from exporters.data_exporter import export_all_xlsx,export_section_csv,read_tabular_file
 from valuation.nrv import calculate_nrv
 from valuation.enterprise_value import calculate_ev
 from valuation.pe_ratio import calculate_pe
+from market_data import fetch_yahoo_history
 from .theme import DARK_STYLE
 
 class PdfWorker(QThread):
-    finished_data = Signal(object, object, object)
-    failed = Signal(str)
-    def __init__(self, path):
-        super().__init__()
-        self.path = path
+    done=Signal(object,object,object); failed=Signal(str)
+    def __init__(self,path): super().__init__(); self.path=path
     def run(self):
         try:
-            pages = extract_pdf_pages(self.path, ocr=True)
-            candidates = find_candidates(pages, self.path)
-            ocr_pages = pdf_needs_ocr(pages)
-            self.finished_data.emit(pages, candidates, ocr_pages)
-        except Exception as exc:
-            self.failed.emit(str(exc))
+            pages=extract_pdf_pages(self.path,ocr=True)
+            self.done.emit(pages,find_candidates(pages,self.path),pdf_needs_ocr(pages))
+        except Exception as e: self.failed.emit(str(e))
 
 class MainWindow(QMainWindow):
     def __init__(self):
-        super().__init__()
-        self.setWindowTitle("IFRS Analyzer")
-        self.resize(1420, 900)
-        self.setMinimumSize(1120, 720)
-        self.setStyleSheet(DARK_STYLE)
-        self.pages_data = []
-        self.candidates = []
-        self.current_pdf = None
-        self._build_ui()
-
-    def _build_ui(self):
-        root = QWidget()
-        layout = QHBoxLayout(root)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
-
-        sidebar = QFrame()
-        sidebar.setObjectName("Sidebar")
-        sidebar.setFixedWidth(245)
-        side = QVBoxLayout(sidebar)
-        side.setContentsMargins(18, 24, 18, 20)
-        side.setSpacing(10)
-        brand = QLabel("IFRS Analyzer")
-        brand.setObjectName("Brand")
-        side.addWidget(brand)
-        sub = QLabel("FINANCIAL RESEARCH WORKSPACE")
-        sub.setObjectName("Muted")
-        sub.setStyleSheet("font-size: 8pt; letter-spacing: 1px;")
-        side.addWidget(sub)
-        side.addSpacing(25)
-
-        self.stack = QStackedWidget()
-        nav_items = [("Overview", 0), ("Documents", 1), ("Extracted data", 2), ("Valuation", 3), ("Settings", 4)]
-        self.nav_buttons = []
-        for title, index in nav_items:
-            btn = QPushButton(title)
-            btn.setObjectName("Nav")
-            btn.setCheckable(True)
-            btn.clicked.connect(lambda checked=False, i=index: self.navigate(i))
-            side.addWidget(btn)
-            self.nav_buttons.append(btn)
-        side.addStretch()
-        version = QLabel("Desktop edition  •  v0.3")
-        version.setObjectName("Muted")
-        side.addWidget(version)
-
-        self.stack.addWidget(self._overview_page())
-        self.stack.addWidget(self._documents_page())
-        self.stack.addWidget(self._data_page())
-        self.stack.addWidget(self._valuation_page())
-        self.stack.addWidget(self._settings_page())
-
-        layout.addWidget(sidebar)
-        content = QWidget()
-        content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(30, 26, 30, 24)
-        content_layout.addWidget(self.stack)
-        layout.addWidget(content, 1)
-        self.setCentralWidget(root)
-        self.navigate(0)
-
-    def panel(self, title, description=None):
-        frame = QFrame()
-        frame.setObjectName("Panel")
-        lay = QVBoxLayout(frame)
-        lay.setContentsMargins(18, 16, 18, 16)
-        heading = QLabel(title)
-        heading.setStyleSheet("font-size: 13pt; font-weight: 650;")
-        lay.addWidget(heading)
-        if description:
-            d = QLabel(description)
-            d.setObjectName("Muted")
-            d.setWordWrap(True)
-            lay.addWidget(d)
-        return frame, lay
-
-    def page_heading(self, title, subtitle):
-        box = QWidget()
-        lay = QVBoxLayout(box)
-        lay.setContentsMargins(0, 0, 0, 14)
-        title_lbl = QLabel(title)
-        title_lbl.setObjectName("PageTitle")
-        desc = QLabel(subtitle)
-        desc.setObjectName("Muted")
-        lay.addWidget(title_lbl)
-        lay.addWidget(desc)
-        return box
-
-    def _overview_page(self):
-        page = QWidget()
-        lay = QVBoxLayout(page)
-        lay.addWidget(self.page_heading("Overview", "Analyze IFRS reports and prepare valuation workbooks."))
-        top = QHBoxLayout()
-        p1, l1 = self.panel("01  Import report", "Load a PDF financial statement from your computer.")
-        b = QPushButton("＋  Select PDF report")
-        b.setObjectName("Primary")
-        b.clicked.connect(self.choose_pdf)
-        l1.addSpacing(10); l1.addWidget(b)
-        self.overview_file = QLabel("No report selected")
-        self.overview_file.setObjectName("Muted")
-        l1.addWidget(self.overview_file)
-        p2, l2 = self.panel("02  Processing status", "Extraction is local. Your PDF stays on this computer.")
-        self.status_label = QLabel("Waiting for a document")
-        self.status_label.setWordWrap(True)
-        l2.addSpacing(10); l2.addWidget(self.status_label)
-        top.addWidget(p1, 1); top.addWidget(p2, 1)
-        lay.addLayout(top)
-        self.progress = QProgressBar()
-        self.progress.setRange(0, 1)
-        self.progress.setValue(0)
-        lay.addWidget(self.progress)
-        p3, l3 = self.panel("Workflow", "The first desktop build extracts candidate rows. Human review is required before valuation.")
-        for line in ["1. Import PDF report", "2. Review extracted financial facts and their source pages",
-                     "3. Confirm currency, scale and reporting period", "4. Enter or import market capitalization",
-                     "5. Export the valuation workbook"]:
-            lbl = QLabel(line); lbl.setObjectName("Muted"); l3.addWidget(lbl)
-        lay.addWidget(p3)
-        lay.addStretch()
-        return page
-
-    def _documents_page(self):
-        page = QWidget(); lay = QVBoxLayout(page)
-        lay.addWidget(self.page_heading("Documents", "Manage the source report being analyzed."))
-        panel, pl = self.panel("Source PDF", "Select a report. Text extraction runs locally.")
-        row = QHBoxLayout()
-        choose = QPushButton("Select PDF")
-        choose.setObjectName("Primary")
-        choose.clicked.connect(self.choose_pdf)
-        row.addWidget(choose)
-        self.doc_name = QLabel("No PDF loaded"); self.doc_name.setObjectName("Muted")
-        row.addWidget(self.doc_name, 1)
-        pl.addLayout(row)
-        self.doc_info = QLabel("PDF metadata and page-level extraction diagnostics will appear here.")
-        self.doc_info.setObjectName("Muted"); self.doc_info.setWordWrap(True)
-        pl.addWidget(self.doc_info)
-        lay.addWidget(panel); lay.addStretch()
-        return page
-
-    def _data_page(self):
-        page = QWidget(); lay = QVBoxLayout(page)
-        lay.addWidget(self.page_heading("Extracted data", "Candidate financial statement lines with PDF page references."))
-        self.data_table = QTableWidget(0, 8)
-        self.data_table.setHorizontalHeaderLabels(["Metric", "Extracted line", "Value", "Period", "Currency", "Unit", "PDF page", "Status"])
-        self.data_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
-        self.data_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        self.data_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        self.data_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
-        self.data_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
-        self.data_table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeToContents)
-        self.data_table.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeToContents)
-        self.data_table.horizontalHeader().setSectionResizeMode(7, QHeaderView.ResizeToContents)
-        lay.addWidget(self.data_table)
-        return page
-
-    def _valuation_page(self):
-        page = QWidget(); lay = QVBoxLayout(page)
-        lay.addWidget(self.page_heading("Valuation", "Enter market inputs and calculate core valuation metrics."))
-        panel, pl = self.panel("Market valuation", "All monetary inputs must be entered in the same currency and base unit.")
-        form = QFormLayout()
-        self.currency = QComboBox(); self.currency.addItems(["RUB", "USD", "EUR", "CNY", "KZT", "Other"])
-        self.market_cap = self._optional_spin()
-        self.debt = self._optional_spin()
-        self.cash = self._optional_spin()
-        self.nci = self._optional_spin()
-        self.preferred_equity = self._optional_spin()
-        self.lease_liabilities = self._optional_spin()
-        self.include_leases = QCheckBox("Include IFRS 16 lease liabilities in EV")
-        self.net_income = QDoubleSpinBox(); self.net_income.setRange(-1e18, 1e18); self.net_income.setDecimals(2); self.net_income.setGroupSeparatorShown(True); self.net_income.setSpecialValueText("Not provided"); self.net_income.setValue(-1e18)
-        form.addRow("Reporting / valuation currency", self.currency)
-        form.addRow("Market capitalization", self.market_cap)
-        form.addRow("Financial debt", self.debt)
-        form.addRow("Cash and cash equivalents", self.cash)
-        form.addRow("Non-controlling interests (enter 0 only if nil)", self.nci)
-        form.addRow("Preferred equity (enter 0 only if nil)", self.preferred_equity)
-        form.addRow("Lease liabilities (separate IFRS 16 balance)", self.lease_liabilities)
-        form.addRow(self.include_leases)
-        form.addRow("Net income attributable to parent", self.net_income)
-        pl.addLayout(form)
-        calc = QPushButton("Calculate EV and P/E"); calc.setObjectName("Primary"); calc.clicked.connect(self.calculate_valuation)
-        pl.addWidget(calc)
-        self.ev_result = QLabel("EV: —"); self.pe_result = QLabel("P/E: —")
-        self.ev_result.setStyleSheet("font-size: 15pt; font-weight: 700;")
-        self.pe_result.setStyleSheet("font-size: 15pt; font-weight: 700;")
-        pl.addWidget(self.ev_result); pl.addWidget(self.pe_result)
-        export_btn = QPushButton("Export valuation to Excel"); export_btn.setObjectName("Primary"); export_btn.clicked.connect(self.export_excel)
-        pl.addWidget(export_btn)
-        lay.addWidget(panel)
-
-        nrv_panel, nl = self.panel("NRV — IAS 2", "Net realizable value = estimated selling price − costs to complete − costs to sell.")
-        nrv_form = QFormLayout()
-        self.selling_price = self._optional_spin()
-        self.completion_cost = self._optional_spin()
-        self.selling_cost = self._optional_spin()
-        nrv_form.addRow("Estimated selling price", self.selling_price)
-        nrv_form.addRow("Costs to complete", self.completion_cost)
-        nrv_form.addRow("Costs to sell", self.selling_cost)
-        nl.addLayout(nrv_form)
-        nrv_btn = QPushButton("Calculate NRV"); nrv_btn.clicked.connect(self.calculate_nrv_value)
-        nl.addWidget(nrv_btn)
-        self.nrv_result = QLabel("NRV: —"); self.nrv_result.setStyleSheet("font-size: 15pt; font-weight: 700;")
-        nl.addWidget(self.nrv_result)
-        lay.addWidget(nrv_panel); lay.addStretch()
-        return page
-
-    def _settings_page(self):
-        page = QWidget(); lay = QVBoxLayout(page)
-        lay.addWidget(self.page_heading("Settings", "Local application preferences."))
-        panel, pl = self.panel("Processing", "The initial desktop build runs without a cloud service.")
-        pl.addWidget(QLabel("OCR: optional local Tesseract OCR for scanned pages; install Tesseract and rus/eng language packs."))
-        pl.addWidget(QLabel("LLM extraction: planned; local model support can be added"))
-        pl.addWidget(QLabel("Market data: manual input in this build; MOEX integration planned"))
-        pl.addWidget(QLabel(f"Excel output folder: {OUTPUT_DIR}"))
-        lay.addWidget(panel); lay.addStretch()
-        return page
-
-    def navigate(self, index):
-        self.stack.setCurrentIndex(index)
-        for i, btn in enumerate(self.nav_buttons):
-            btn.setChecked(i == index)
-
+        super().__init__(); self.setWindowTitle("IFRS Analyzer — финансовая аналитика"); self.resize(1450,920); self.setMinimumSize(1150,720); self.setStyleSheet(DARK_STYLE)
+        self.pages_data=[]; self.candidates=[]; self.debt_rows=[]; self.stock_rows=[]; self.valuation_rows=[]; self.worker=None
+        self._build()
+    def panel(self,title,desc=""):
+        f=QFrame(); f.setObjectName("Panel"); l=QVBoxLayout(f); h=QLabel(title); h.setStyleSheet("font-size:13pt;font-weight:650"); l.addWidget(h)
+        if desc: d=QLabel(desc); d.setWordWrap(True); d.setObjectName("Muted"); l.addWidget(d)
+        return f,l
+    def heading(self,title,desc):
+        w=QWidget(); l=QVBoxLayout(w); l.setContentsMargins(0,0,0,12); a=QLabel(title); a.setObjectName("PageTitle"); b=QLabel(desc); b.setObjectName("Muted"); b.setWordWrap(True); l.addWidget(a); l.addWidget(b); return w
+    def _build(self):
+        root=QWidget(); row=QHBoxLayout(root); row.setContentsMargins(0,0,0,0)
+        side=QFrame(); side.setObjectName("Sidebar"); side.setFixedWidth(245); sl=QVBoxLayout(side); brand=QLabel("IFRS Analyzer"); brand.setObjectName("Brand"); sl.addWidget(brand); sl.addWidget(QLabel("АНАЛИЗ ФИНАНСОВОЙ ОТЧЁТНОСТИ"))
+        self.stack=QStackedWidget(); self.nav=[]
+        labels=["Главная","Документы","Извлечённые данные","Оценка бизнеса","Публичный долг","Акции и торги","Экспорт"]
+        builders=[self.home_page,self.documents_page,self.facts_page,self.valuation_page,self.debt_page,self.stocks_page,self.export_page]
+        for i,(name,fn) in enumerate(zip(labels,builders)):
+            b=QPushButton(name); b.setObjectName("Nav"); b.setCheckable(True); b.clicked.connect(lambda checked=False,n=i:self.navigate(n)); sl.addWidget(b); self.nav.append(b); self.stack.addWidget(fn())
+        sl.addStretch(); sl.addWidget(QLabel("Локальная обработка • v0.5"))
+        content=QWidget(); cl=QVBoxLayout(content); cl.setContentsMargins(28,24,24,20); cl.addWidget(self.stack); row.addWidget(side); row.addWidget(content,1); self.setCentralWidget(root); self.navigate(0)
+    def navigate(self,i):
+        self.stack.setCurrentIndex(i)
+        for n,b in enumerate(self.nav): b.setChecked(n==i)
+    def table(self,cols):
+        t=QTableWidget(0,len(cols)); t.setHorizontalHeaderLabels(cols); t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        if len(cols)>1:t.horizontalHeader().setSectionResizeMode(1,QHeaderView.Stretch)
+        t.setAlternatingRowColors(True); return t
+    def fill(self,t,rows,cols):
+        t.setRowCount(len(rows))
+        for i,r in enumerate(rows):
+            for j,k in enumerate(cols):
+                v=r.get(k); t.setItem(i,j,QTableWidgetItem("" if v is None else str(v)))
+    def home_page(self):
+        p=QWidget(); l=QVBoxLayout(p); l.addWidget(self.heading("Рабочее пространство","Загрузка отчётности, проверка данных, оценка и рыночные данные."))
+        a,al=self.panel("Загрузить отчёт","PDF обрабатывается локально."); b=QPushButton("Выбрать PDF"); b.setObjectName("Primary"); b.clicked.connect(self.choose_pdf); al.addWidget(b); self.home_file=QLabel("Файл не выбран"); al.addWidget(self.home_file)
+        c,cc=self.panel("Состояние проекта","Проверяйте извлечённые значения и источники."); self.status=QLabel("Ожидание документа"); self.status.setWordWrap(True); cc.addWidget(self.status)
+        r=QHBoxLayout(); r.addWidget(a); r.addWidget(c); l.addLayout(r); self.progress=QProgressBar(); self.progress.setRange(0,1); l.addWidget(self.progress)
+        x,xl=self.panel("Порядок работы")
+        for s in ["1. Загрузите PDF и проверьте извлечённые данные.","2. Введите проверенные финансовые показатели в разделе оценки.","3. Импортируйте реестр облигаций и ЦФА.","4. Загрузите историю торгов по тикеру или из CSV.","5. Экспортируйте разделы в XLSX или CSV."]: xl.addWidget(QLabel(s))
+        l.addWidget(x); l.addStretch(); return p
+    def documents_page(self):
+        p=QWidget(); l=QVBoxLayout(p); l.addWidget(self.heading("Документы","PDF, качество извлечения и OCR."))
+        box,bl=self.panel("Исходный документ"); b=QPushButton("Открыть PDF"); b.clicked.connect(self.choose_pdf); bl.addWidget(b); self.doc_info=QLabel("Документ не загружен"); self.doc_info.setWordWrap(True); bl.addWidget(self.doc_info); l.addWidget(box); l.addStretch(); return p
+    def facts_page(self):
+        p=QWidget(); l=QVBoxLayout(p); l.addWidget(self.heading("Извлечённые данные","Все найденные кандидаты с периодом и ссылкой на страницу PDF."))
+        cols=["Показатель","Строка отчёта","Значение","Период","Валюта","Единица","Множитель","Нормализованное значение","Страница","Статус","Источник"]
+        self.fact_cols=cols; self.fact_table=self.table(cols); l.addWidget(self.fact_table)
+        b=QPushButton("Экспортировать этот раздел в CSV"); b.clicked.connect(lambda:self.export_csv("Извлечённые данные",self.fact_rows())); l.addWidget(b); return p
+    def edit(self,placeholder="Не заполнено"):
+        w=QLineEdit(); w.setPlaceholderText(placeholder); w.setClearButtonEnabled(True); return w
+    def valuation_page(self):
+        p=QWidget(); l=QVBoxLayout(p); l.addWidget(self.heading("Оценка бизнеса","Все суммы должны быть в одной валюте и одном масштабе. Пустое поле — неизвестное значение, не ноль."))
+        box,bl=self.panel("Enterprise Value и P/E","EV = капитализация + долг + NCI + привилегированный капитал − денежные средства. Аренда включается отдельно.")
+        self.ev_fields={}; form=QFormLayout()
+        for key,label in [("market_cap","Рыночная капитализация"),("debt","Финансовый долг без аренды"),("cash","Денежные средства"),("nci","NCI (0 только если подтверждён ноль)"),("preferred","Привилегированный капитал (0 если отсутствует)"),("leases","Обязательства по аренде IFRS 16"),("income","Прибыль для P/E")]:
+            w=self.edit("Введите число"); self.ev_fields[key]=w; form.addRow(label,w)
+        self.currency=QComboBox(); self.currency.addItems(["RUB","USD","EUR","CNY","KZT","Другая"]); form.addRow("Валюта",self.currency)
+        self.include_leases=QCheckBox("Включать аренду в EV"); form.addRow(self.include_leases); bl.addLayout(form)
+        calc=QPushButton("Рассчитать EV и P/E"); calc.setObjectName("Primary"); calc.clicked.connect(self.calculate_valuation); bl.addWidget(calc)
+        self.ev_out=QLabel("EV: ожидает ввода"); self.pe_out=QLabel("P/E: ожидает ввода")
+        for w in [self.ev_out,self.pe_out]:w.setWordWrap(True);w.setStyleSheet("font-size:14pt;font-weight:700");bl.addWidget(w)
+        l.addWidget(box)
+        n,nl=self.panel("NRV по IAS 2","Цена продажи − затраты на завершение − затраты на продажу.")
+        self.nrv_fields={}; nf=QFormLayout()
+        for k,label in [("price","Цена продажи"),("complete","Затраты на завершение"),("sell","Затраты на продажу"),("inventory","Балансовая стоимость запасов")]:
+            w=self.edit("Введите сумму"); self.nrv_fields[k]=w; nf.addRow(label,w)
+        nl.addLayout(nf); nb=QPushButton("Рассчитать NRV и списание"); nb.clicked.connect(self.calculate_nrv); nl.addWidget(nb); self.nrv_out=QLabel("NRV: ожидает ввода"); nl.addWidget(self.nrv_out); l.addWidget(n); l.addStretch(); return p
+    def debt_page(self):
+        p=QWidget(); l=QVBoxLayout(p); l.addWidget(self.heading("Публичный долг","Отдельные реестры облигаций и ЦФА, график погашения по годам и валютам."))
+        bar=QHBoxLayout()
+        for title,kind in [("Импорт облигаций","Облигации"),("Импорт ЦФА","ЦФА")]:
+            b=QPushButton(title+" CSV/XLSX"); b.clicked.connect(lambda checked=False,k=kind:self.import_debt(k)); bar.addWidget(b)
+        l.addLayout(bar); self.debt_status=QLabel("Загрузите подготовленный реестр. Данные не генерируются автоматически."); l.addWidget(self.debt_status)
+        self.debt_cols=["Тип","Название","ISIN / ID","Дата погашения","Номинал","Валюта","Остаток долга","Купон, %","Источник"]; self.debt_table=self.table(self.debt_cols); l.addWidget(self.debt_table)
+        l.addWidget(QLabel("График погашения (сумма непогашенного номинала)")); self.maturity_table=self.table(["Год","Валюта","Сумма","Выпусков"]); l.addWidget(self.maturity_table)
+        b=QPushButton("Экспорт публичного долга в CSV"); b.clicked.connect(lambda:self.export_csv("Публичный долг",self.debt_rows)); l.addWidget(b); return p
+    def stocks_page(self):
+        p=QWidget(); l=QVBoxLayout(p); l.addWidget(self.heading("Акции и торги","История цены закрытия и объёма торгов. Загрузка через внешний провайдер или импорт файла."))
+        bar=QHBoxLayout(); self.ticker=self.edit("Тикер, например SBER.ME или AAPL"); bar.addWidget(self.ticker); b=QPushButton("Загрузить историю"); b.clicked.connect(self.fetch_stocks); bar.addWidget(b); imp=QPushButton("Импорт CSV/XLSX"); imp.clicked.connect(self.import_stocks); bar.addWidget(imp); l.addLayout(bar)
+        self.stock_status=QLabel("Котировки доступны при поддержке тикера внешним провайдером."); l.addWidget(self.stock_status)
+        self.stock_cols=["Дата","Цена закрытия","Объём торгов","Источник","Тикер","Получено UTC"]; self.stock_table=self.table(self.stock_cols); l.addWidget(self.stock_table)
+        b=QPushButton("Экспорт акций в CSV"); b.clicked.connect(lambda:self.export_csv("Акции",self.stock_rows)); l.addWidget(b); return p
+    def export_page(self):
+        p=QWidget(); l=QVBoxLayout(p); l.addWidget(self.heading("Экспорт данных","Выгрузка всех доступных разделов в одну книгу или отдельного раздела в CSV."))
+        box,bl=self.panel("Полный экспорт","Каждый раздел будет на отдельном листе Excel.")
+        b=QPushButton("Экспортировать все вкладки в XLSX"); b.setObjectName("Primary"); b.clicked.connect(self.export_all); bl.addWidget(b); l.addWidget(box)
+        n,nl=self.panel("Доступность рыночных данных","Данные долга импортируются из реестра. Котировки загружаются по запросу через Yahoo Finance или импортируются из файла."); l.addWidget(n); l.addStretch(); return p
     def choose_pdf(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Select IFRS PDF report", "", "PDF files (*.pdf)")
-        if not path:
-            return
-        self.current_pdf = path
-        self.overview_file.setText(Path(path).name)
-        self.doc_name.setText(path)
-        self.status_label.setText("Extracting text and identifying financial statement line candidates…")
-        self.progress.setRange(0, 0)
-        self.worker = PdfWorker(path)
-        self.worker.finished_data.connect(self.on_pdf_processed)
-        self.worker.failed.connect(self.on_pdf_failed)
-        self.worker.start()
-
-    def on_pdf_processed(self, pages, candidates, ocr_pages):
-        self.pages_data, self.candidates = pages, candidates
-        self.progress.setRange(0, 1); self.progress.setValue(1)
-        self.status_label.setText(f"Completed: {len(pages)} pages, {len(candidates)} labelled numeric facts extracted. Review required before valuation.")
-        note = f"Pages: {len(pages)}. Candidate rows: {len(candidates)}."
-        if ocr_pages:
-            note += " Pages still requiring OCR/manual review: " + ", ".join(map(str, ocr_pages)) + "."
-        else:
-            note += " No pages remain below the text-density threshold after extraction/OCR."
-        self.doc_info.setText(note)
-        self.data_table.setRowCount(len(candidates))
-        for r, item in enumerate(candidates):
-            values = [item.get("metric"), item.get("label_raw"), item.get("value"), item.get("period"),
-                      item.get("currency"), item.get("unit"), str(item.get("page")), item.get("status")]
-            for c, value in enumerate(values):
-                self.data_table.setItem(r, c, QTableWidgetItem(str(value or "")))
-        self.navigate(2)
-
-    def on_pdf_failed(self, message):
-        self.progress.setRange(0, 1); self.progress.setValue(0)
-        self.status_label.setText("PDF processing failed.")
-        QMessageBox.critical(self, "PDF processing error", message)
-
-    @staticmethod
-    def _optional_spin():
-        spin = QDoubleSpinBox()
-        spin.setRange(-1, 1e18)
-        spin.setDecimals(2)
-        spin.setGroupSeparatorShown(True)
-        spin.setSpecialValueText("Not provided")
-        spin.setValue(-1)
-        return spin
-
-    @staticmethod
-    def _optional_value(spin):
-        return None if spin.value() == spin.minimum() else spin.value()
-
+        path,_=QFileDialog.getOpenFileName(self,"Выберите отчёт","","PDF (*.pdf)")
+        if not path:return
+        self.home_file.setText(Path(path).name); self.status.setText("Обработка PDF…"); self.progress.setRange(0,0)
+        self.worker=PdfWorker(path); self.worker.done.connect(self.pdf_done); self.worker.failed.connect(self.pdf_failed); self.worker.start()
+    def pdf_done(self,pages,facts,ocr):
+        self.pages_data,self.candidates=pages,facts; self.progress.setRange(0,1); self.progress.setValue(1)
+        self.status.setText(f"Страниц: {len(pages)}; найдено кандидатов: {len(facts)}; проверка обязательна.")
+        self.doc_info.setText(f"Страниц: {len(pages)}; кандидатов: {len(facts)}; страницы для проверки OCR: {ocr}")
+        self.fill(self.fact_table,self.fact_rows(),self.fact_cols); self.navigate(2)
+    def pdf_failed(self,msg):
+        self.progress.setRange(0,1); QMessageBox.critical(self,"Ошибка PDF",msg)
+    def fact_rows(self):
+        return [{"Показатель":x.get("metric"),"Строка отчёта":x.get("label_raw"),"Значение":x.get("value"),"Период":x.get("period"),"Валюта":x.get("currency"),"Единица":x.get("unit"),"Множитель":x.get("multiplier"),"Нормализованное значение":x.get("normalized_value"),"Страница":x.get("page"),"Статус":x.get("status"),"Источник":x.get("source_text")} for x in self.candidates]
+    def num(self,w,label,required=False):
+        s=w.text().strip().replace(" ","").replace(",",".")
+        if not s:
+            if required:raise ValueError("Заполните поле «"+label+"».")
+            return None
+        try:v=float(s)
+        except ValueError:raise ValueError("Поле «"+label+"» должно содержать число.")
+        if not math.isfinite(v):raise ValueError("Некорректное число: "+label)
+        return v
     def calculate_valuation(self):
         try:
-            ev = calculate_ev(self._optional_value(self.market_cap), self._optional_value(self.debt),
-                self._optional_value(self.cash), nci=self._optional_value(self.nci),
-                preferred_equity=self._optional_value(self.preferred_equity),
-                lease_liabilities=self._optional_value(self.lease_liabilities),
-                include_leases=self.include_leases.isChecked())
-            self.ev_result.setText(f"EV: {ev:,.2f} {self.currency.currentText()}")
-        except ValueError as exc:
-            self.ev_result.setText(f"EV: не рассчитан — {exc}")
-        pe = calculate_pe(self._optional_value(self.market_cap), self._optional_value(self.net_income))
-        self.pe_result.setText(f"P/E: {pe:,.2f}x" if pe is not None else "P/E: не рассчитывается (прибыль ≤ 0 или нет данных)")
-
-    def calculate_nrv_value(self):
+            f=self.ev_fields
+            market=self.num(f["market_cap"],"Рыночная капитализация",True); debt=self.num(f["debt"],"Финансовый долг",True); cash=self.num(f["cash"],"Денежные средства",True)
+            nci=self.num(f["nci"],"NCI",True); pref=self.num(f["preferred"],"Привилегированный капитал",True)
+            leases=self.num(f["leases"],"Обязательства по аренде",self.include_leases.isChecked())
+            ev=calculate_ev(market,debt,cash,nci=nci,preferred_equity=pref,lease_liabilities=leases,include_leases=self.include_leases.isChecked())
+            self.ev_out.setText(f"EV: {ev:,.2f} {self.currency.currentText()}")
+            income=self.num(f["income"],"Прибыль для P/E")
+            pe=calculate_pe(market,income)
+            self.pe_out.setText(f"P/E: {pe:,.2f}x" if pe is not None else "P/E не рассчитывается: нет положительной прибыли или капитализации.")
+            self.valuation_rows=[{"Показатель":"EV","Значение":ev,"Валюта":self.currency.currentText()},{"Показатель":"P/E","Значение":float(pe) if pe is not None else None,"Валюта":"x"}]
+        except ValueError as e:
+            self.ev_out.setText("EV не рассчитан: "+str(e)); self.pe_out.setText("Проверьте обязательные поля."); QMessageBox.warning(self,"Недостаточно данных",str(e))
+    def calculate_nrv(self):
         try:
-            value = calculate_nrv(self._optional_value(self.selling_price),
-                self._optional_value(self.completion_cost), self._optional_value(self.selling_cost))
-            self.nrv_result.setText(f"NRV: {value:,.2f} {self.currency.currentText()}")
-        except ValueError as exc:
-            self.nrv_result.setText(f"NRV: не рассчитан — {exc}")
-
-    def closeEvent(self, event):
-        if hasattr(self, "worker") and self.worker.isRunning():
-            self.worker.wait(2000)
+            f=self.nrv_fields; v=calculate_nrv(self.num(f["price"],"Цена продажи",True),self.num(f["complete"],"Затраты на завершение",True),self.num(f["sell"],"Затраты на продажу",True))
+            inv=self.num(f["inventory"],"Балансовая стоимость запасов")
+            self.nrv_out.setText("NRV: "+format(v,",.2f")+(f"; списание: {max(inv-v,0):,.2f}" if inv is not None else "; укажите стоимость запасов для расчёта списания"))
+            self.valuation_rows.append({"Показатель":"NRV","Значение":v,"Валюта":self.currency.currentText()})
+        except ValueError as e:QMessageBox.warning(self,"Ошибка расчёта NRV",str(e))
+    def import_debt(self,kind):
+        path,_=QFileDialog.getOpenFileName(self,"Реестр "+kind,"","CSV/XLSX (*.csv *.xlsx)")
+        if not path:return
+        try:
+            from exporters.data_exporter import read_tabular_file
+            for x in read_tabular_file(path):
+                self.debt_rows.append({"Тип":kind,"Название":x.get("Название",x.get("Name","")),"ISIN / ID":x.get("ISIN",x.get("ID","")),"Дата погашения":x.get("Дата погашения",x.get("Maturity","")),"Номинал":x.get("Номинал",x.get("Nominal","")),"Валюта":x.get("Валюта",x.get("Currency","")),"Остаток долга":x.get("Остаток долга",x.get("Outstanding","")),"Купон, %":x.get("Купон, %",x.get("Coupon","")),"Источник":Path(path).name})
+            self.fill(self.debt_table,self.debt_rows,self.debt_cols); self.refresh_maturity()
+        except Exception as e:QMessageBox.critical(self,"Ошибка импорта",str(e))
+    def refresh_maturity(self):
+        totals={}
+        for r in self.debt_rows:
+            raw=str(r.get("Дата погашения") or "")[:10]
+            try:year=datetime.fromisoformat(raw).year
+            except ValueError:
+                try:year=int(raw[-4:])
+                except ValueError:continue
+            try:amount=float(str(r.get("Остаток долга") or r.get("Номинал") or "").replace(" ","").replace(",","."))
+            except ValueError:continue
+            key=(year,str(r.get("Валюта") or "не указана")); totals[key]=totals.get(key,[0,0]); totals[key][0]+=amount; totals[key][1]+=1
+        rows=[{"Год":k[0],"Валюта":k[1],"Сумма":v[0],"Выпусков":v[1]} for k,v in sorted(totals.items())]
+        self.fill(self.maturity_table,rows,["Год","Валюта","Сумма","Выпусков"]); self.debt_status.setText(f"Выпусков: {len(self.debt_rows)}. Суммы агрегированы по году и валюте.")
+    def import_stocks(self):
+        path,_=QFileDialog.getOpenFileName(self,"История торгов","","CSV/XLSX (*.csv *.xlsx)")
+        if not path:return
+        try:
+            from exporters.data_exporter import read_tabular_file
+            self.stock_rows=[{"Дата":r.get("Дата",r.get("Date")),"Цена закрытия":r.get("Цена закрытия",r.get("Close")),"Объём торгов":r.get("Объём торгов",r.get("Volume")),"Источник":Path(path).name,"Тикер":self.ticker.text(),"Получено UTC":""} for r in read_tabular_file(path)]
+            self.fill(self.stock_table,self.stock_rows,self.stock_cols); self.stock_status.setText("Загружено строк: "+str(len(self.stock_rows)))
+        except Exception as e:QMessageBox.critical(self,"Ошибка импорта",str(e))
+    def fetch_stocks(self):
+        ticker=self.ticker.text().strip()
+        if not ticker:QMessageBox.information(self,"Тикер не указан","Введите тикер.");return
+        try:
+            self.stock_rows=fetch_yahoo_history(ticker); self.fill(self.stock_table,self.stock_rows,self.stock_cols); self.stock_status.setText("Получено наблюдений: "+str(len(self.stock_rows))+" • источник Yahoo Finance")
+        except Exception as e:QMessageBox.warning(self,"Котировки недоступны",str(e))
+    def sections(self):
+        return {"Извлечённые данные":self.fact_rows(),"Оценка":self.valuation_rows,"Публичный долг":self.debt_rows,"Погашение долга":[{k:self.maturity_table.item(i,j).text() if self.maturity_table.item(i,j) else "" for j,k in enumerate(["Год","Валюта","Сумма","Выпусков"])} for i in range(self.maturity_table.rowCount())],"Акции":self.stock_rows}
+    def export_all(self):
+        path,_=QFileDialog.getSaveFileName(self,"Экспорт всех разделов",str(OUTPUT_DIR/"IFRS_Analyzer.xlsx"),"Excel (*.xlsx)")
+        if not path:return
+        if not path.lower().endswith(".xlsx"):path+=".xlsx"
+        try:export_all_xlsx(path,self.sections());QMessageBox.information(self,"Готово","Экспорт сохранён: "+path)
+        except Exception as e:QMessageBox.critical(self,"Ошибка экспорта",str(e))
+    def export_csv(self,name,rows):
+        path,_=QFileDialog.getSaveFileName(self,"Экспорт раздела",str(OUTPUT_DIR/(name+".csv")),"CSV (*.csv)")
+        if not path:return
+        if not path.lower().endswith(".csv"):path+=".csv"
+        try:export_section_csv(path,rows);QMessageBox.information(self,"Готово","Экспорт сохранён: "+path)
+        except Exception as e:QMessageBox.critical(self,"Ошибка экспорта",str(e))
+    def closeEvent(self,event):
+        if self.worker and self.worker.isRunning():self.worker.wait(2000)
         event.accept()
-
-    def export_excel(self):
-        if not self.candidates:
-            QMessageBox.information(self, "No data", "Load a PDF and extract candidate rows first.")
-            return
-        path, _ = QFileDialog.getSaveFileName(self, "Save Excel workbook", str(OUTPUT_DIR / "IFRS_valuation.xlsx"), "Excel (*.xlsx)")
-        if not path:
-            return
-        if not path.lower().endswith(".xlsx"):
-            path += ".xlsx"
-        input_values = {
-            "Market capitalization": self._optional_value(self.market_cap),
-            "Financial debt": self._optional_value(self.debt),
-            "Cash and cash equivalents": self._optional_value(self.cash),
-            "Non-controlling interests": self._optional_value(self.nci),
-            "Preferred equity": self._optional_value(self.preferred_equity),
-            "Lease liabilities": self._optional_value(self.lease_liabilities),
-            "Include lease liabilities in EV? (1=yes, 0=no)": 1 if self.include_leases.isChecked() else 0,
-            "Net income attributable to parent": self._optional_value(self.net_income),
-            "Estimated selling price": self._optional_value(self.selling_price),
-            "Costs to complete": self._optional_value(self.completion_cost),
-            "Costs to sell": self._optional_value(self.selling_cost),
-            "Currency": self.currency.currentText(),
-        }
-        export_workbook(path, self.candidates, pages=self.pages_data, input_values=input_values)
-        QMessageBox.information(self, "Export complete", f"Excel workbook saved:\n{path}")
