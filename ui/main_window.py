@@ -36,7 +36,7 @@ class IssuerSearchWorker(QThread):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__(); self.setWindowTitle("IFRS Analyzer — финансовая аналитика"); self.resize(1450,920); self.setMinimumSize(1150,720); self.setStyleSheet(DARK_STYLE)
-        self.pages_data=[]; self.candidates=[]; self.debt_rows=[]; self.stock_rows=[]; self.valuation_rows=[]; self.worker=None; self.search_worker=None; self.web_rows=[]; self.security_rows=[]
+        self.pages_data=[]; self.candidates=[]; self.active_issuer=""; self.debt_rows=[]; self.stock_rows=[]; self.valuation_rows=[]; self.worker=None; self.search_worker=None; self.web_rows=[]; self.security_rows=[]
         self._build()
     def panel(self,title,desc=""):
         f=QFrame(); f.setObjectName("Panel"); l=QVBoxLayout(f); h=QLabel(title); h.setStyleSheet("font-size:13pt;font-weight:650"); l.addWidget(h)
@@ -122,12 +122,12 @@ class MainWindow(QMainWindow):
         b=QPushButton("Экспорт акций в CSV"); b.clicked.connect(lambda:self.export_csv("Акции",self.stock_rows)); l.addWidget(b); return p
     def issuer_search_page(self):
         p=QWidget(); l=QVBoxLayout(p)
-        l.addWidget(self.heading("Поиск эмитента и ценных бумаг","Поиск по открытым интернет-источникам и MOEX ISS. Используйте полное наименование, ИНН, ОГРН, тикер или ISIN."))
-        box,bl=self.panel("Параметры поиска","Поиск выполняется по нескольким запросам: эмитент, акции и облигации, ЦФА, раскрытие информации и отчётность.")
-        row=QHBoxLayout(); self.issuer_query=self.edit("Например: ПАО ЕвроТранс, ИНН, EUTR или ISIN"); row.addWidget(self.issuer_query,1)
+        l.addWidget(self.heading("Поиск эмитента и ценных бумаг","Поиск выполняется только по компании из загруженной МСФО-отчётности. Для другой компании сначала загрузите её отчётность."))
+        box,bl=self.panel("Компания из загруженной отчётности","Проверьте юридическое наименование отчитывающейся компании. Исправьте его, если распознавание PDF ошиблось.")
+        row=QHBoxLayout(); self.issuer_query=self.edit("Загрузите МСФО PDF или укажите юридическое наименование"); row.addWidget(self.issuer_query,1)
         self.issuer_search_button=QPushButton("Искать в интернете и на MOEX"); self.issuer_search_button.setObjectName("Primary"); self.issuer_search_button.clicked.connect(self.search_issuer); row.addWidget(self.issuer_search_button)
         bl.addLayout(row)
-        self.search_status=QLabel("Результаты появятся ниже. Поиск выполняется в фоновом потоке, окно не зависает."); self.search_status.setWordWrap(True); bl.addWidget(self.search_status); l.addWidget(box)
+        self.search_status=QLabel("Поиск заблокирован до загрузки отчётности и определения компании."); self.search_status.setWordWrap(True); bl.addWidget(self.search_status); l.addWidget(box)
         webbox,webl=self.panel("Интернет: эмитент, раскрытие информации, акции, облигации и ЦФА")
         self.web_search_cols=["Категория","Название","Описание","Источник","URL"]
         self.web_search_table=self.table(self.web_search_cols); self.web_search_table.setColumnHidden(4,True); webl.addWidget(self.web_search_table)
@@ -143,12 +143,14 @@ class MainWindow(QMainWindow):
         return p
     def search_issuer(self):
         query=self.issuer_query.text().strip()
-        if len(query)<2:
+        if not self.pages_data:
+            QMessageBox.information(self,"Нет отчётности","Сначала загрузите МСФО PDF. Поиск без привязки к отчётности отключён."); return
+        if len(query)<4:
             QMessageBox.information(self,"Поиск эмитента","Введите название, ИНН, ОГРН, тикер или ISIN."); return
         if self.search_worker and self.search_worker.isRunning():
             QMessageBox.information(self,"Поиск","Дождитесь завершения предыдущего поиска."); return
         self.issuer_search_button.setEnabled(False); self.search_status.setText("Выполняется поиск в интернете и MOEX ISS…")
-        self.search_worker=IssuerSearchWorker(query); self.search_worker.done.connect(self.issuer_search_done); self.search_worker.failed.connect(self.issuer_search_failed); self.search_worker.start()
+        self.active_issuer=query; self.web_rows=[]; self.security_rows=[]; self.fill(self.web_search_table,[],self.web_search_cols); self.fill(self.security_table,[],self.security_cols); self.search_worker=IssuerSearchWorker(query); self.search_worker.done.connect(self.issuer_search_done); self.search_worker.failed.connect(self.issuer_search_failed); self.search_worker.start()
     def issuer_search_done(self,result):
         self.issuer_search_button.setEnabled(True); self.web_rows=result.get("web",[]); self.security_rows=result.get("securities",[])
         self.fill(self.web_search_table,self.web_rows,self.web_search_cols)
@@ -156,7 +158,7 @@ class MainWindow(QMainWindow):
         self.fill(self.security_table,security_view,self.security_cols)
         warnings=result.get("warnings",[])
         self.web_count.setText("Интернет-источников: "+str(len(self.web_rows)))
-        self.search_status.setText("Найдено интернет-источников: {}; инструментов MOEX ISS: {}. Проверьте юридическое лицо, ИНН и ISIN перед добавлением. {}".format(len(self.web_rows),len(self.security_rows)," | ".join(warnings[:2])))
+        self.search_status.setText("Компания: {}. Интернет-источников: {}; подтверждённых инструментов MOEX ISS: {}. {}".format(self.active_issuer,len(self.web_rows),len(self.security_rows)," | ".join(warnings[:2])))
     def issuer_search_failed(self,msg):
         self.issuer_search_button.setEnabled(True); self.search_status.setText("Поиск завершился с ошибкой: "+msg)
         QMessageBox.warning(self,"Ошибка поиска",msg)
@@ -210,10 +212,13 @@ class MainWindow(QMainWindow):
         self.doc_info.setText(f"Страниц: {len(pages)}; кандидатов: {len(facts)}; страницы для проверки OCR: {ocr}")
         self.fill(self.fact_table,self.fact_rows(),self.fact_cols)
         issuer=detect_issuer(pages)
+        self.active_issuer=issuer
         if issuer:
             self.issuer_query.setText(issuer)
             self.search_status.setText('Из PDF распознано название эмитента: '+issuer+'. Нажмите «Искать в интернете и на MOEX».')
         self.navigate(6 if issuer else 2)
+        if not issuer:
+            self.search_status.setText("Не удалось определить юридическое наименование по PDF. Введите его вручную в поле поиска; запрос останется привязан к этой отчётности.")
     def pdf_failed(self,msg):
         self.progress.setRange(0,1); QMessageBox.critical(self,"Ошибка PDF",msg)
     def fact_rows(self):
