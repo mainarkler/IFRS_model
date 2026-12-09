@@ -1,9 +1,10 @@
 from pathlib import Path
 from datetime import datetime
 import math
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import QThread, Signal, QUrl
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QMainWindow,QWidget,QFrame,QLabel,QPushButton,QVBoxLayout,QHBoxLayout,QStackedWidget,QFileDialog,QMessageBox,QTableWidget,QTableWidgetItem,QProgressBar,QLineEdit,QComboBox,QFormLayout,QHeaderView,QCheckBox)
 from config import OUTPUT_DIR
 from core.pdf_parser import extract_pdf_pages,pdf_needs_ocr
@@ -13,6 +14,7 @@ from valuation.nrv import calculate_nrv
 from valuation.enterprise_value import calculate_ev
 from valuation.pe_ratio import calculate_pe
 from market_data import fetch_yahoo_history
+from internet_search import search_issuer_everywhere
 from .theme import DARK_STYLE
 
 class PdfWorker(QThread):
@@ -24,10 +26,17 @@ class PdfWorker(QThread):
             self.done.emit(pages,find_candidates(pages,self.path),pdf_needs_ocr(pages))
         except Exception as e: self.failed.emit(str(e))
 
+class IssuerSearchWorker(QThread):
+    done=Signal(object); failed=Signal(str)
+    def __init__(self,query): super().__init__(); self.query=query
+    def run(self):
+        try: self.done.emit(search_issuer_everywhere(self.query))
+        except Exception as exc: self.failed.emit(str(exc))
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__(); self.setWindowTitle("IFRS Analyzer — финансовая аналитика"); self.resize(1450,920); self.setMinimumSize(1150,720); self.setStyleSheet(DARK_STYLE)
-        self.pages_data=[]; self.candidates=[]; self.debt_rows=[]; self.stock_rows=[]; self.valuation_rows=[]; self.worker=None
+        self.pages_data=[]; self.candidates=[]; self.debt_rows=[]; self.stock_rows=[]; self.valuation_rows=[]; self.worker=None; self.search_worker=None; self.web_rows=[]; self.security_rows=[]
         self._build()
     def panel(self,title,desc=""):
         f=QFrame(); f.setObjectName("Panel"); l=QVBoxLayout(f); h=QLabel(title); h.setStyleSheet("font-size:13pt;font-weight:650"); l.addWidget(h)
@@ -39,8 +48,8 @@ class MainWindow(QMainWindow):
         root=QWidget(); row=QHBoxLayout(root); row.setContentsMargins(0,0,0,0)
         side=QFrame(); side.setObjectName("Sidebar"); side.setFixedWidth(245); sl=QVBoxLayout(side); brand=QLabel("IFRS Analyzer"); brand.setObjectName("Brand"); sl.addWidget(brand); sl.addWidget(QLabel("АНАЛИЗ ФИНАНСОВОЙ ОТЧЁТНОСТИ"))
         self.stack=QStackedWidget(); self.nav=[]
-        labels=["Главная","Документы","Извлечённые данные","Оценка бизнеса","Публичный долг","Акции и торги","Экспорт"]
-        builders=[self.home_page,self.documents_page,self.facts_page,self.valuation_page,self.debt_page,self.stocks_page,self.export_page]
+        labels=["Главная","Документы","Извлечённые данные","Оценка бизнеса","Публичный долг","Акции и торги","Поиск эмитента и бумаг","Экспорт"]
+        builders=[self.home_page,self.documents_page,self.facts_page,self.valuation_page,self.debt_page,self.stocks_page,self.issuer_search_page,self.export_page]
         for i,(name,fn) in enumerate(zip(labels,builders)):
             b=QPushButton(name); b.setObjectName("Nav"); b.setCheckable(True); b.clicked.connect(lambda checked=False,n=i:self.navigate(n)); sl.addWidget(b); self.nav.append(b); self.stack.addWidget(fn())
         sl.addStretch(); sl.addWidget(QLabel("Локальная обработка • v0.5"))
@@ -111,6 +120,77 @@ class MainWindow(QMainWindow):
         self.stock_cols=["Дата","Цена закрытия","Объём торгов","Источник","Тикер","Получено UTC"]; self.stock_figure=Figure(figsize=(8,3)); self.stock_canvas=FigureCanvas(self.stock_figure); l.addWidget(self.stock_canvas)
         self.stock_table=self.table(self.stock_cols); l.addWidget(self.stock_table)
         b=QPushButton("Экспорт акций в CSV"); b.clicked.connect(lambda:self.export_csv("Акции",self.stock_rows)); l.addWidget(b); return p
+    def issuer_search_page(self):
+        p=QWidget(); l=QVBoxLayout(p)
+        l.addWidget(self.heading("Поиск эмитента и ценных бумаг","Поиск по открытым интернет-источникам и MOEX ISS. Используйте полное наименование, ИНН, ОГРН, тикер или ISIN."))
+        box,bl=self.panel("Параметры поиска","Поиск выполняется по нескольким запросам: эмитент, акции и облигации, ЦФА, раскрытие информации и отчётность.")
+        row=QHBoxLayout(); self.issuer_query=self.edit("Например: ПАО ЕвроТранс, ИНН, EUTR или ISIN"); row.addWidget(self.issuer_query,1)
+        self.issuer_search_button=QPushButton("Искать в интернете и на MOEX"); self.issuer_search_button.setObjectName("Primary"); self.issuer_search_button.clicked.connect(self.search_issuer); row.addWidget(self.issuer_search_button)
+        bl.addLayout(row)
+        self.search_status=QLabel("Результаты появятся ниже. Поиск выполняется в фоновом потоке, окно не зависает."); self.search_status.setWordWrap(True); bl.addWidget(self.search_status); l.addWidget(box)
+        webbox,webl=self.panel("Интернет: эмитент, раскрытие информации, акции, облигации и ЦФА")
+        self.web_search_cols=["Категория","Название","Описание","Источник","URL"]
+        self.web_search_table=self.table(self.web_search_cols); self.web_search_table.setColumnHidden(4,True); webl.addWidget(self.web_search_table)
+        row=QHBoxLayout(); openb=QPushButton("Открыть выбранный интернет-источник"); openb.clicked.connect(self.open_web_result); row.addWidget(openb)
+        self.web_count=QLabel("Результатов: 0"); row.addWidget(self.web_count); webl.addLayout(row); l.addWidget(webbox,2)
+        secbox,secl=self.panel("Ценные бумаги MOEX ISS","Акции и биржевые облигации. ЦФА отображаются только если доступны на MOEX; внебиржевые ЦФА ищите в интернет-источниках.")
+        self.security_cols=["Тип","SECID","Название","ISIN","Рег. номер","Погашение","Номинал бумаги","Валюта","Режим"]
+        self.security_table=self.table(self.security_cols); secl.addWidget(self.security_table)
+        row=QHBoxLayout()
+        add=QPushButton("Добавить выбранную облигацию в публичный долг"); add.clicked.connect(self.add_search_security_to_debt); row.addWidget(add)
+        hist=QPushButton("Загрузить историю выбранной бумаги"); hist.clicked.connect(self.load_search_security_history); row.addWidget(hist)
+        secl.addLayout(row); l.addWidget(secbox,2)
+        return p
+    def search_issuer(self):
+        query=self.issuer_query.text().strip()
+        if len(query)<2:
+            QMessageBox.information(self,"Поиск эмитента","Введите название, ИНН, ОГРН, тикер или ISIN."); return
+        if self.search_worker and self.search_worker.isRunning():
+            QMessageBox.information(self,"Поиск","Дождитесь завершения предыдущего поиска."); return
+        self.issuer_search_button.setEnabled(False); self.search_status.setText("Выполняется поиск в интернете и MOEX ISS…")
+        self.search_worker=IssuerSearchWorker(query); self.search_worker.done.connect(self.issuer_search_done); self.search_worker.failed.connect(self.issuer_search_failed); self.search_worker.start()
+    def issuer_search_done(self,result):
+        self.issuer_search_button.setEnabled(True); self.web_rows=result.get("web",[]); self.security_rows=result.get("securities",[])
+        self.fill(self.web_search_table,self.web_rows,self.web_search_cols)
+        security_view=[{"Тип":r.get("type_label"),"SECID":r.get("secid"),"Название":r.get("name"),"ISIN":r.get("isin"),"Рег. номер":r.get("regnumber"),"Погашение":r.get("matdate"),"Номинал бумаги":r.get("facevalue"),"Валюта":r.get("faceunit"),"Режим":r.get("board")} for r in self.security_rows]
+        self.fill(self.security_table,security_view,self.security_cols)
+        warnings=result.get("warnings",[])
+        self.web_count.setText("Интернет-источников: "+str(len(self.web_rows)))
+        self.search_status.setText("Найдено интернет-источников: {}; инструментов MOEX ISS: {}. Проверьте юридическое лицо, ИНН и ISIN перед добавлением. {}".format(len(self.web_rows),len(self.security_rows)," | ".join(warnings[:2])))
+    def issuer_search_failed(self,msg):
+        self.issuer_search_button.setEnabled(True); self.search_status.setText("Поиск завершился с ошибкой: "+msg)
+        QMessageBox.warning(self,"Ошибка поиска",msg)
+    def open_web_result(self):
+        row=self.web_search_table.currentRow()
+        if row<0 or row>=len(self.web_rows):
+            QMessageBox.information(self,"Источник","Выберите результат поиска."); return
+        QDesktopServices.openUrl(QUrl(self.web_rows[row].get("URL","")))
+    def add_search_security_to_debt(self):
+        row=self.security_table.currentRow()
+        if row<0 or row>=len(self.security_rows):
+            QMessageBox.information(self,"MOEX ISS","Выберите облигацию в нижней таблице."); return
+        item=self.security_rows[row]
+        if item.get("market")!="bonds":
+            QMessageBox.information(self,"MOEX ISS","Выбранный инструмент не является облигацией."); return
+        identity=str(item.get("isin") or item.get("secid"))
+        if any(str(x.get("ISIN / ID"))==identity for x in self.debt_rows):
+            QMessageBox.information(self,"Публичный долг","Этот выпуск уже есть в реестре."); return
+        self.debt_rows.append({"Тип":"Облигации","Название":item.get("name") or item.get("shortname"),"ISIN / ID":identity,"Дата погашения":item.get("matdate"),"Номинал":None,"Номинал одной бумаги":item.get("facevalue"),"Валюта":item.get("faceunit"),"Остаток долга":None,"Купон, %":None,"Источник":"MOEX ISS"})
+        self.fill(self.debt_table,self.debt_rows,self.debt_cols); self.refresh_maturity()
+        QMessageBox.information(self,"Публичный долг","Выпуск добавлен. Совокупный остаток долга и купон не заполнены без подтверждённых данных.")
+    def load_search_security_history(self):
+        row=self.security_table.currentRow()
+        if row<0 or row>=len(self.security_rows):
+            QMessageBox.information(self,"MOEX ISS","Выберите инструмент."); return
+        item=self.security_rows[row]
+        try:
+            from moex_iss import fetch_history
+            history=fetch_history(item["secid"],item["market"],item.get("board"))
+            self.stock_rows=history; self.ticker.setText(item["secid"])
+            self.fill(self.stock_table,history,self.stock_cols); self.draw_stock_chart()
+            self.stock_status.setText("MOEX ISS: загружено дневных наблюдений "+str(len(history))+" для "+item["secid"])
+            self.navigate(5)
+        except Exception as exc: QMessageBox.warning(self,"MOEX ISS",str(exc))
     def export_page(self):
         p=QWidget(); l=QVBoxLayout(p); l.addWidget(self.heading("Экспорт данных","Выгрузка всех доступных разделов в одну книгу или отдельного раздела в CSV."))
         box,bl=self.panel("Полный экспорт","Каждый раздел будет на отдельном листе Excel.")
@@ -225,7 +305,7 @@ class MainWindow(QMainWindow):
         else: ax.text(.5,.5,"Нет числовых наблюдений для графика",ha="center",va="center")
         self.stock_figure.tight_layout(); self.stock_canvas.draw()
     def sections(self):
-        return {"Документы":[{"Файл":self.home_file.text(),"Страниц":len(self.pages_data),"Извлечено фактов":len(self.candidates)}],"Извлечённые данные":self.fact_rows(),"Оценка":self.valuation_rows,"Публичный долг":self.debt_rows,"Погашение долга":[{k:self.maturity_table.item(i,j).text() if self.maturity_table.item(i,j) else "" for j,k in enumerate(["Год","Валюта","Сумма","Выпусков"])} for i in range(self.maturity_table.rowCount())],"Акции":self.stock_rows}
+        return {"Документы":[{"Файл":self.home_file.text(),"Страниц":len(self.pages_data),"Извлечено фактов":len(self.candidates)}],"Извлечённые данные":self.fact_rows(),"Оценка":self.valuation_rows,"Публичный долг":self.debt_rows,"Погашение долга":[{k:self.maturity_table.item(i,j).text() if self.maturity_table.item(i,j) else "" for j,k in enumerate(["Год","Валюта","Сумма","Выпусков"])} for i in range(self.maturity_table.rowCount())],"Акции":self.stock_rows,"Поиск эмитента":[{"Категория":r.get("Категория"),"Название":r.get("Название"),"Описание":r.get("Описание"),"Источник":r.get("Источник"),"URL":r.get("URL")} for r in self.web_rows]}
     def export_all(self):
         path,_=QFileDialog.getSaveFileName(self,"Экспорт всех разделов",str(OUTPUT_DIR/"IFRS_Analyzer.xlsx"),"Excel (*.xlsx)")
         if not path:return
@@ -240,4 +320,5 @@ class MainWindow(QMainWindow):
         except Exception as e:QMessageBox.critical(self,"Ошибка экспорта",str(e))
     def closeEvent(self,event):
         if self.worker and self.worker.isRunning():self.worker.wait(2000)
+        if self.search_worker and self.search_worker.isRunning():self.search_worker.wait(2000)
         event.accept()
