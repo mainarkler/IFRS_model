@@ -91,7 +91,8 @@ class MainWindow(QMainWindow):
         self.nrv_fields={}; nf=QFormLayout()
         for k,label in [("price","Цена продажи"),("complete","Затраты на завершение"),("sell","Затраты на продажу"),("inventory","Балансовая стоимость запасов")]:
             w=self.edit("Введите сумму"); self.nrv_fields[k]=w; nf.addRow(label,w)
-        nl.addLayout(nf); nb=QPushButton("Рассчитать NRV и списание"); nb.clicked.connect(self.calculate_nrv); nl.addWidget(nb); self.nrv_out=QLabel("NRV: ожидает ввода"); nl.addWidget(self.nrv_out); l.addWidget(n); l.addStretch(); return p
+        nl.addLayout(nf); nb=QPushButton("Рассчитать NRV и списание"); nb.clicked.connect(self.calculate_nrv); nl.addWidget(nb); self.nrv_out=QLabel("NRV: ожидает ввода"); nl.addWidget(self.nrv_out); l.addWidget(n)
+        ex=QPushButton("Экспорт оценки в CSV"); ex.clicked.connect(lambda:self.export_csv("Оценка",self.valuation_rows)); l.addWidget(ex); l.addStretch(); return p
     def debt_page(self):
         p=QWidget(); l=QVBoxLayout(p); l.addWidget(self.heading("Публичный долг","Отдельные реестры облигаций и ЦФА, график погашения по годам и валютам."))
         bar=QHBoxLayout()
@@ -114,7 +115,10 @@ class MainWindow(QMainWindow):
         p=QWidget(); l=QVBoxLayout(p); l.addWidget(self.heading("Экспорт данных","Выгрузка всех доступных разделов в одну книгу или отдельного раздела в CSV."))
         box,bl=self.panel("Полный экспорт","Каждый раздел будет на отдельном листе Excel.")
         b=QPushButton("Экспортировать все вкладки в XLSX"); b.setObjectName("Primary"); b.clicked.connect(self.export_all); bl.addWidget(b); l.addWidget(box)
-        n,nl=self.panel("Доступность рыночных данных","Данные долга импортируются из реестра. Котировки загружаются по запросу через Yahoo Finance или импортируются из файла."); l.addWidget(n); l.addStretch(); return p
+        n,nl=self.panel("Экспорт отдельных разделов","Выберите раздел для отдельного CSV-файла.")
+        for title,key in [("Документы","Документы"),("Извлечённые данные","Извлечённые данные"),("Оценка бизнеса","Оценка"),("Публичный долг","Публичный долг"),("Акции и торги","Акции")]:
+            b=QPushButton("Сохранить CSV: "+title); b.clicked.connect(lambda checked=False,k=key:self.export_csv(k,self.sections().get(k,[]))); nl.addWidget(b)
+        l.addWidget(n); l.addStretch(); return p
     def choose_pdf(self):
         path,_=QFileDialog.getOpenFileName(self,"Выберите отчёт","","PDF (*.pdf)")
         if not path:return
@@ -221,7 +225,7 @@ class MainWindow(QMainWindow):
         else: ax.text(.5,.5,"Нет числовых наблюдений для графика",ha="center",va="center")
         self.stock_figure.tight_layout(); self.stock_canvas.draw()
     def sections(self):
-        return {"Извлечённые данные":self.fact_rows(),"Оценка":self.valuation_rows,"Публичный долг":self.debt_rows,"Погашение долга":[{k:self.maturity_table.item(i,j).text() if self.maturity_table.item(i,j) else "" for j,k in enumerate(["Год","Валюта","Сумма","Выпусков"])} for i in range(self.maturity_table.rowCount())],"Акции":self.stock_rows}
+        return {"Документы":[{"Файл":self.home_file.text(),"Страниц":len(self.pages_data),"Извлечено фактов":len(self.candidates)}],"Извлечённые данные":self.fact_rows(),"Оценка":self.valuation_rows,"Публичный долг":self.debt_rows,"Погашение долга":[{k:self.maturity_table.item(i,j).text() if self.maturity_table.item(i,j) else "" for j,k in enumerate(["Год","Валюта","Сумма","Выпусков"])} for i in range(self.maturity_table.rowCount())],"Акции":self.stock_rows}
     def export_all(self):
         path,_=QFileDialog.getSaveFileName(self,"Экспорт всех разделов",str(OUTPUT_DIR/"IFRS_Analyzer.xlsx"),"Excel (*.xlsx)")
         if not path:return
