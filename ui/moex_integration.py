@@ -116,10 +116,10 @@ def add_selected_debt(window):
     window.debt_rows.append({
         "Тип": "Облигации", "Название": item.get("name") or item["shortname"],
         "ISIN / ID": item.get("isin") or item["secid"], "Дата погашения": item.get("matdate"),
-        "Номинал": item.get("facevalue"), "Валюта": item.get("faceunit"),
+        "Номинал": None, "Номинал одной бумаги": item.get("facevalue"), "Валюта": item.get("faceunit"),
         "Остаток долга": None, "Купон, %": None,
         "Источник": "MOEX ISS · подтверждено пользователем"
     })
     window.fill(window.debt_table, window.debt_rows, window.debt_cols)
     window.refresh_maturity()
-    window.moex_status.setText("Выпуск добавлен. Остаток долга и купон оставлены пустыми, так как поиск ISS их не подтвердил.")
+    window.moex_status.setText("Выпуск добавлен. Номинал одной бумаги сохранён отдельно; совокупный остаток долга и купон не заполнены без подтверждённых данных.")
