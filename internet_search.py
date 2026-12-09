@@ -67,7 +67,7 @@ def web_search(query,limit=15):
 def search_issuer_everywhere(query):
     query=(query or "").strip()
     if len(query)<2: raise ValueError("Введите название эмитента, ИНН, тикер или ISIN.")
-    variants=[query,query+" акции облигации ISIN",query+" облигации ЦФА погашение купон",query+" раскрытие информации финансовая отчетность"]
+    variants=['"'+query+'"','"'+query+'" акции ISIN','"'+query+'" облигации ЦФА','"'+query+'" раскрытие информации МСФО']
     all_rows=[]; seen=set(); errors=[]
     for term in variants:
         try:
