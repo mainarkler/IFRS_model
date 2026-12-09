@@ -14,7 +14,7 @@ from valuation.nrv import calculate_nrv
 from valuation.enterprise_value import calculate_ev
 from valuation.pe_ratio import calculate_pe
 from market_data import fetch_yahoo_history
-from internet_search import search_issuer_everywhere
+from internet_search import search_issuer_everywhere, detect_issuer
 from .theme import DARK_STYLE
 
 class PdfWorker(QThread):
@@ -208,7 +208,12 @@ class MainWindow(QMainWindow):
         self.pages_data,self.candidates=pages,facts; self.progress.setRange(0,1); self.progress.setValue(1)
         self.status.setText(f"Страниц: {len(pages)}; найдено кандидатов: {len(facts)}; проверка обязательна.")
         self.doc_info.setText(f"Страниц: {len(pages)}; кандидатов: {len(facts)}; страницы для проверки OCR: {ocr}")
-        self.fill(self.fact_table,self.fact_rows(),self.fact_cols); self.navigate(2)
+        self.fill(self.fact_table,self.fact_rows(),self.fact_cols)
+        issuer=detect_issuer(pages)
+        if issuer:
+            self.issuer_query.setText(issuer)
+            self.search_status.setText('Из PDF распознано название эмитента: '+issuer+'. Нажмите «Искать в интернете и на MOEX».')
+        self.navigate(2)
     def pdf_failed(self,msg):
         self.progress.setRange(0,1); QMessageBox.critical(self,"Ошибка PDF",msg)
     def fact_rows(self):
