@@ -31,11 +31,15 @@ def extract_pdf_pages(pdf_path: str, ocr: bool = False, languages: str = "rus+en
 
 
 def extract_visual_rows(pdf_path: str, page_number: int):
-    """Reconstruct table-like rows using PDF text geometry (not OCR)."""
-    rows = []
+    """Reconstruct table rows from PDF text geometry.
+
+    PDF generators often place a row label and numeric cells on baselines
+    that differ by 1-3 points. Cluster nearby lines before classifying columns.
+    """
+    import re
     with fitz.open(pdf_path) as doc:
         page = doc[page_number - 1]
-        grouped = {}
+        fragments = []
         for block in page.get_text("dict").get("blocks", []):
             for line in block.get("lines", []):
                 spans = line.get("spans", [])
@@ -45,19 +49,30 @@ def extract_visual_rows(pdf_path: str, page_number: int):
                 if not text:
                     continue
                 x0, y0, x1, y1 = line.get("bbox", (0, 0, 0, 0))
-                grouped.setdefault(round((y0 + y1) / 2, 1), []).append((x0, text))
-        for y in sorted(grouped):
-            parts = sorted(grouped[y], key=lambda z: z[0])
-            labels, nums = [], []
-            for x, text in parts:
-                if x < 330:
-                    labels.append(text)
-                elif x >= 380 and (any(ch.isdigit() for ch in text) or text.strip() in {"–", "-"}):
-                    nums.append(text)
-            if labels or nums:
-                rows.append((y, " ".join(labels).strip(), nums))
-    return rows
+                fragments.append(((y0 + y1) / 2, x0, text))
 
+    clusters = []
+    for y, x, text in sorted(fragments, key=lambda item: item[0]):
+        if not clusters or y - clusters[-1]["last_y"] > 4.5:
+            clusters.append({"ys": [y], "last_y": y, "parts": [(x, text)]})
+        else:
+            clusters[-1]["ys"].append(y)
+            clusters[-1]["last_y"] = y
+            clusters[-1]["parts"].append((x, text))
+
+    rows = []
+    for cluster in clusters:
+        parts = sorted(cluster["parts"], key=lambda item: item[0])
+        labels, nums = [], []
+        for x, text in parts:
+            if x < 330:
+                labels.append(text)
+            elif re.search(r"\d", text) or text.strip() in {"–", "-"}:
+                nums.append(text)
+        if labels or nums:
+            rows.append((sum(cluster["ys"]) / len(cluster["ys"]),
+                         " ".join(labels).strip(), nums))
+    return rows
 
 def pdf_needs_ocr(pages, min_chars_per_page=30):
     return [p["page"] for p in pages if len((p.get("text") or "").strip()) < min_chars_per_page]
