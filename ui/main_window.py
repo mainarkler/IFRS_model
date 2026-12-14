@@ -62,8 +62,8 @@ class MainWindow(QMainWindow):
         root=QWidget(); row=QHBoxLayout(root); row.setContentsMargins(0,0,0,0)
         side=QFrame(); side.setObjectName("Sidebar"); side.setFixedWidth(245); sl=QVBoxLayout(side); brand=QLabel("IFRS Analyzer"); brand.setObjectName("Brand"); sl.addWidget(brand); sl.addWidget(QLabel("АНАЛИЗ ФИНАНСОВОЙ ОТЧЁТНОСТИ"))
         self.stack=QStackedWidget(); self.nav=[]
-        labels=["Главная","Документы","Извлечённые данные","Сравнительный анализ","Оценка бизнеса","Публичный долг","Акции и торги","Поиск эмитента и бумаг","Экспорт"]
-        builders=[self.home_page,self.documents_page,self.facts_page,self.comparative_page,self.valuation_page,self.debt_page,self.stocks_page,self.issuer_search_page,self.export_page]
+        labels=["Главная","Документы","Извлечённые данные","Сравнительный анализ","Оценка бизнеса","Экспорт"]
+        builders=[self.home_page,self.documents_page,self.facts_page,self.comparative_page,self.valuation_page,self.export_page]
         for i,(name,fn) in enumerate(zip(labels,builders)):
             b=QPushButton(name); b.setObjectName("Nav"); b.setCheckable(True); b.clicked.connect(lambda checked=False,n=i:self.navigate(n)); sl.addWidget(b); self.nav.append(b); self.stack.addWidget(fn())
         sl.addStretch(); sl.addWidget(QLabel("Локальная обработка • v0.5"))
