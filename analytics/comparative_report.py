@@ -23,6 +23,43 @@ def _period_key(value):
     m=re.search(r"(20\d{2})",s)
     return (int(m.group(1)),0,0) if m else (0,0,0)
 
+
+FLOW_METRICS = {
+    "revenue", "cost_of_sales", "gross_profit", "operating_profit",
+    "depreciation_amortization", "finance_costs", "profit_before_tax",
+    "net_income", "profit_attributable_parent", "operating_cash_flow", "capex",
+    "EBITDA", "Маржа EBITDA, %", "Чистый долг / EBITDA", "Долг / EBITDA", "CFO / EBITDA",
+}
+
+
+def _previous_period(period, periods, is_flow):
+    """Return a like-for-like prior period for flows, prior snapshot for balances."""
+    import re
+    if is_flow:
+        m = re.fullmatch(r"(1П|9М|3М)\s+(20\d{2})", str(period))
+        if m:
+            return f"{m.group(1)} {int(m.group(2)) - 1}"
+        m = re.fullmatch(r"31\.12\.(20\d{2})", str(period))
+        if m:
+            return f"31.12.{int(m.group(1)) - 1}"
+        m = re.fullmatch(r"(20\d{2})", str(period))
+        if m:
+            return str(int(m.group(1)) - 1)
+        return None
+    try:
+        index = periods.index(period)
+    except ValueError:
+        return None
+    return periods[index - 1] if index > 0 else None
+
+
+def _add_deltas(row, values, periods, is_flow):
+    for period, current in zip(periods, values):
+        previous_period = _previous_period(period, periods, is_flow)
+        previous = row.get(previous_period) if previous_period else None
+        row[period + " | Δ"] = current - previous if current is not None and previous is not None else None
+        row[period + " | Δ%"] = (current / previous - 1) * 100 if current is not None and previous not in (None, 0) else None
+
 def build_comparative_report(documents):
     """documents: [{name, candidates}]. Values are normalized only when multiplier is known."""
     by_period=defaultdict(dict); lineage=defaultdict(dict); warnings=[]
@@ -33,6 +70,10 @@ def build_comparative_report(documents):
             if value is None or not metric or not period:
                 continue
             key=str(period)
+            # Align interim statement-of-financial-position snapshots with the
+            # six-month income-statement period ending on the same date.
+            if key.startswith("30.06."):
+                key = "1П " + key[-4:]
             # Do not silently overwrite repeated facts within one period.
             if metric in by_period[key] and by_period[key][metric] != value:
                 warnings.append(f"Неоднозначное значение {metric} за {key}; проверьте документы и страницы.")
@@ -48,10 +89,7 @@ def build_comparative_report(documents):
         row={"Показатель":label,"Тип":"Фактический"}
         for i,p in enumerate(periods):
             row[p]=vals[i]
-            if i:
-                prev,cur=vals[i-1],vals[i]
-                row[p+" | Δ"]=cur-prev if cur is not None and prev is not None else None
-                row[p+" | Δ%"]=(cur/prev-1)*100 if cur is not None and prev not in (None,0) else None
+        _add_deltas(row, vals, periods, metric in FLOW_METRICS)
         rows.append(row)
     # Derive only when all required components exist in the same period.
     derived={
@@ -85,10 +123,7 @@ def build_comparative_report(documents):
             d=by_period[p]
             value=formula(d) if required[label].issubset(d) else None
             values.append(value); row[p]=value
-        for i in range(1,len(periods)):
-            prev,cur=values[i-1],values[i]
-            row[periods[i]+" | Δ"]=cur-prev if cur is not None and prev is not None else None
-            row[periods[i]+" | Δ%"]=(cur/prev-1)*100 if cur is not None and prev not in (None,0) else None
+        _add_deltas(row, values, periods, label in FLOW_METRICS)
         rows.append(row)
     source_rows=[]
     for p in periods:
