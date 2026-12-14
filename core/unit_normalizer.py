@@ -27,9 +27,9 @@ def detect_unit(text: str) -> UnitDetection:
         currency = "KZT"
 
     patterns = [
-        (r"\bтыс(?:\.|яч(?:а|ах)?)?\b|\bthousands?\b", "thousand", 1_000.0),
-        (r"\bмлн(?:\.|\b)|\bmillions?\b", "million", 1_000_000.0),
-        (r"\bмлрд(?:\.|\b)|\bbillions?\b", "billion", 1_000_000_000.0),
+        (r"\bтыс(?:\.|яч(?:а|ах)?)?\b|тысяч\w*|\bthousands?\b", "thousand", 1_000.0),
+        (r"\bмлн(?:\.|\b)|миллион\w*|\bmillions?\b", "million", 1_000_000.0),
+        (r"\bмлрд(?:\.|\b)|миллиард\w*|\bbillions?\b", "billion", 1_000_000_000.0),
     ]
     for pattern, unit, multiplier in patterns:
         if re.search(pattern, t):
