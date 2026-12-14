@@ -79,10 +79,16 @@ def build_comparative_report(documents):
       "CFO / EBITDA":{"operating_profit","depreciation_amortization","operating_cash_flow"},
     }
     for label,formula in derived.items():
+        values=[]
         row={"Показатель":label,"Тип":"Расчётный"}
         for p in periods:
             d=by_period[p]
-            row[p]=formula(d) if required[label].issubset(d) else None
+            value=formula(d) if required[label].issubset(d) else None
+            values.append(value); row[p]=value
+        for i in range(1,len(periods)):
+            prev,cur=values[i-1],values[i]
+            row[periods[i]+" | Δ"]=cur-prev if cur is not None and prev is not None else None
+            row[periods[i]+" | Δ%"]=(cur/prev-1)*100 if cur is not None and prev not in (None,0) else None
         rows.append(row)
     source_rows=[]
     for p in periods:
