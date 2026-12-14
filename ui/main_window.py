@@ -16,6 +16,7 @@ from valuation.pe_ratio import calculate_pe
 from market_data import fetch_yahoo_history
 from internet_search import search_issuer_everywhere, detect_issuer
 from .theme import DARK_STYLE
+from analytics.comparative_report import build_comparative_report
 
 class PdfWorker(QThread):
     done=Signal(object,object,object); failed=Signal(str)
@@ -25,6 +26,19 @@ class PdfWorker(QThread):
             pages=extract_pdf_pages(self.path,ocr=True)
             self.done.emit(pages,find_candidates(pages,self.path),pdf_needs_ocr(pages))
         except Exception as e: self.failed.emit(str(e))
+
+class MultiPdfWorker(QThread):
+    done=Signal(object); failed=Signal(str)
+    def __init__(self,paths): super().__init__(); self.paths=paths
+    def run(self):
+        try:
+            documents=[]
+            for path in self.paths:
+                pages=extract_pdf_pages(path,ocr=True)
+                facts=find_candidates(pages,path)
+                documents.append({"name":Path(path).name,"path":path,"pages":len(pages),"candidates":facts,"issuer":detect_issuer(pages)})
+            self.done.emit(documents)
+        except Exception as exc: self.failed.emit(str(exc))
 
 class IssuerSearchWorker(QThread):
     done=Signal(object); failed=Signal(str)
@@ -36,7 +50,7 @@ class IssuerSearchWorker(QThread):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__(); self.setWindowTitle("IFRS Analyzer — финансовая аналитика"); self.resize(1450,920); self.setMinimumSize(1150,720); self.setStyleSheet(DARK_STYLE)
-        self.pages_data=[]; self.candidates=[]; self.active_issuer=""; self.debt_rows=[]; self.stock_rows=[]; self.valuation_rows=[]; self.worker=None; self.search_worker=None; self.web_rows=[]; self.security_rows=[]
+        self.pages_data=[]; self.candidates=[]; self.documents=[]; self.comparative_rows=[]; self.comparative_sources=[]; self.active_issuer=""; self.debt_rows=[]; self.stock_rows=[]; self.valuation_rows=[]; self.worker=None; self.search_worker=None; self.web_rows=[]; self.security_rows=[]
         self._build()
     def panel(self,title,desc=""):
         f=QFrame(); f.setObjectName("Panel"); l=QVBoxLayout(f); h=QLabel(title); h.setStyleSheet("font-size:13pt;font-weight:650"); l.addWidget(h)
@@ -48,8 +62,8 @@ class MainWindow(QMainWindow):
         root=QWidget(); row=QHBoxLayout(root); row.setContentsMargins(0,0,0,0)
         side=QFrame(); side.setObjectName("Sidebar"); side.setFixedWidth(245); sl=QVBoxLayout(side); brand=QLabel("IFRS Analyzer"); brand.setObjectName("Brand"); sl.addWidget(brand); sl.addWidget(QLabel("АНАЛИЗ ФИНАНСОВОЙ ОТЧЁТНОСТИ"))
         self.stack=QStackedWidget(); self.nav=[]
-        labels=["Главная","Документы","Извлечённые данные","Оценка бизнеса","Публичный долг","Акции и торги","Поиск эмитента и бумаг","Экспорт"]
-        builders=[self.home_page,self.documents_page,self.facts_page,self.valuation_page,self.debt_page,self.stocks_page,self.issuer_search_page,self.export_page]
+        labels=["Главная","Документы","Извлечённые данные","Сравнительный анализ","Оценка бизнеса","Публичный долг","Акции и торги","Поиск эмитента и бумаг","Экспорт"]
+        builders=[self.home_page,self.documents_page,self.facts_page,self.comparative_page,self.valuation_page,self.debt_page,self.stocks_page,self.issuer_search_page,self.export_page]
         for i,(name,fn) in enumerate(zip(labels,builders)):
             b=QPushButton(name); b.setObjectName("Nav"); b.setCheckable(True); b.clicked.connect(lambda checked=False,n=i:self.navigate(n)); sl.addWidget(b); self.nav.append(b); self.stack.addWidget(fn())
         sl.addStretch(); sl.addWidget(QLabel("Локальная обработка • v0.5"))
@@ -68,11 +82,11 @@ class MainWindow(QMainWindow):
                 v=r.get(k); t.setItem(i,j,QTableWidgetItem("" if v is None else str(v)))
     def home_page(self):
         p=QWidget(); l=QVBoxLayout(p); l.addWidget(self.heading("Рабочее пространство","Загрузка отчётности, проверка данных, оценка и рыночные данные."))
-        a,al=self.panel("Загрузить отчёт","PDF обрабатывается локально."); b=QPushButton("Выбрать PDF"); b.setObjectName("Primary"); b.clicked.connect(self.choose_pdf); al.addWidget(b); self.home_file=QLabel("Файл не выбран"); al.addWidget(self.home_file)
+        a,al=self.panel("Загрузить отчётность","Можно загрузить несколько PDF одной компании за разные отчётные даты."); b=QPushButton("Добавить несколько отчётов МСФО"); b.setObjectName("Primary"); b.clicked.connect(self.choose_reports); al.addWidget(b); self.home_file=QLabel("Документы не выбраны"); al.addWidget(self.home_file)
         c,cc=self.panel("Состояние проекта","Проверяйте извлечённые значения и источники."); self.status=QLabel("Ожидание документа"); self.status.setWordWrap(True); cc.addWidget(self.status)
         r=QHBoxLayout(); r.addWidget(a); r.addWidget(c); l.addLayout(r); self.progress=QProgressBar(); self.progress.setRange(0,1); l.addWidget(self.progress)
         x,xl=self.panel("Порядок работы")
-        for s in ["1. Загрузите PDF и проверьте извлечённые данные.","2. Введите проверенные финансовые показатели в разделе оценки.","3. Импортируйте реестр облигаций и ЦФА.","4. Загрузите историю торгов по тикеру или из CSV.","5. Экспортируйте разделы в XLSX или CSV."]: xl.addWidget(QLabel(s))
+        for s in ["1. Загрузите несколько комплектов МСФО одной компании.","2. Проверьте извлечённые значения, периоды, валюты и страницы.","3. Изучите динамику и расчётные коэффициенты в сравнительном анализе.","4. Экспортируйте единый аналитический отчёт в XLSX."]: xl.addWidget(QLabel(s))
         l.addWidget(x); l.addStretch(); return p
     def documents_page(self):
         p=QWidget(); l=QVBoxLayout(p); l.addWidget(self.heading("Документы","PDF, качество извлечения и OCR."))
@@ -82,6 +96,54 @@ class MainWindow(QMainWindow):
         cols=["Показатель","Строка отчёта","Значение","Период","Валюта","Единица","Множитель","Нормализованное значение","Страница","Статус","Источник"]
         self.fact_cols=cols; self.fact_table=self.table(cols); l.addWidget(self.fact_table)
         b=QPushButton("Экспортировать этот раздел в CSV"); b.clicked.connect(lambda:self.export_csv("Извлечённые данные",self.fact_rows())); l.addWidget(b); return p
+    def comparative_page(self):
+        p=QWidget(); l=QVBoxLayout(p)
+        l.addWidget(self.heading("Сравнительный анализ МСФО","Сопоставление фактических значений по периодам и расчёт финансовых коэффициентов. Все значения должны быть проверены по исходным PDF."))
+        bar=QHBoxLayout(); b=QPushButton("Добавить отчёты МСФО"); b.clicked.connect(self.choose_reports); bar.addWidget(b)
+        self.report_status=QLabel("Загрузите два или более отчёта одной компании."); bar.addWidget(self.report_status,1); l.addLayout(bar)
+        self.report_table=self.table(["Показатель","Тип"]); l.addWidget(self.report_table)
+        self.report_warnings=QLabel("Расчётные показатели без полного набора исходных данных остаются пустыми."); self.report_warnings.setWordWrap(True); l.addWidget(self.report_warnings)
+        ex=QPushButton("Экспорт сравнительного отчёта в XLSX"); ex.setObjectName("Primary"); ex.clicked.connect(self.export_comparative); l.addWidget(ex)
+        return p
+    def choose_reports(self):
+        paths,_=QFileDialog.getOpenFileNames(self,"Выберите несколько отчётов МСФО","","PDF (*.pdf)")
+        if not paths:return
+        self.report_status.setText("Обработка документов: "+str(len(paths)))
+        self.multi_worker=MultiPdfWorker(paths); self.multi_worker.done.connect(self.reports_done); self.multi_worker.failed.connect(self.reports_failed); self.multi_worker.start()
+    def reports_done(self,documents):
+        self.documents=documents
+        all_facts=[]
+        for d in documents: all_facts.extend(d["candidates"])
+        self.pages_data=[]; self.candidates=all_facts
+        issuers={d.get("issuer") for d in documents if d.get("issuer")}
+        self.active_issuer=next(iter(issuers)) if len(issuers)==1 else ""
+        report=build_comparative_report(documents)
+        self.comparative_rows=report["rows"]; self.comparative_sources=report["sources"]
+        periods=report["periods"]
+        cols=["Показатель","Тип"]
+        for i,p in enumerate(periods):
+            cols.append(p)
+            if i: cols.extend([p+" | Δ",p+" | Δ%"])
+        self.report_table.setColumnCount(len(cols)); self.report_table.setHorizontalHeaderLabels(cols)
+        self.fill(self.report_table,self.comparative_rows,cols)
+        warnings=report["warnings"]
+        if len(issuers)>1: warnings.insert(0,"В PDF распознаны разные компании; не объединяйте показатели до проверки.")
+        self.report_status.setText("Документов: {}; найдено строк-кандидатов: {}.".format(len(documents),len(all_facts)))
+        self.report_warnings.setText("Замечания: "+"; ".join(warnings[:8]) if warnings else "Расчёт завершён. Пустые ячейки означают отсутствие необходимых исходных данных, а не ноль.")
+        self.home_file.setText("Загружено отчётов: "+str(len(documents)))
+        self.fill(self.fact_table,self.fact_rows(),self.fact_cols)
+        self.navigate(3)
+    def reports_failed(self,msg):
+        self.report_status.setText("Ошибка обработки: "+msg); QMessageBox.critical(self,"Ошибка обработки отчётности",msg)
+    def export_comparative(self):
+        from exporters.data_exporter import export_all_xlsx
+        path,_=QFileDialog.getSaveFileName(self,"Сохранить аналитический отчёт","IFRS_Comparative_Analysis.xlsx","Excel (*.xlsx)")
+        if not path:return
+        if not path.lower().endswith(".xlsx"):path+=".xlsx"
+        try:
+            export_all_xlsx(path,{"Сравнительный анализ":self.comparative_rows,"Источники и страницы":self.comparative_sources,"Документы":[{"Файл":d["name"],"Страниц":d["pages"],"Распознанная компания":d["issuer"]} for d in self.documents]})
+            QMessageBox.information(self,"Готово","Сравнительный отчёт сохранён: "+path)
+        except Exception as exc:QMessageBox.critical(self,"Ошибка экспорта",str(exc))
     def edit(self,placeholder="Не заполнено"):
         w=QLineEdit(); w.setPlaceholderText(placeholder); w.setClearButtonEnabled(True); return w
     def valuation_page(self):
@@ -320,7 +382,7 @@ class MainWindow(QMainWindow):
         else: ax.text(.5,.5,"Нет числовых наблюдений для графика",ha="center",va="center")
         self.stock_figure.tight_layout(); self.stock_canvas.draw()
     def sections(self):
-        return {"Документы":[{"Файл":self.home_file.text(),"Страниц":len(self.pages_data),"Извлечено фактов":len(self.candidates)}],"Извлечённые данные":self.fact_rows(),"Оценка":self.valuation_rows,"Публичный долг":self.debt_rows,"Погашение долга":[{k:self.maturity_table.item(i,j).text() if self.maturity_table.item(i,j) else "" for j,k in enumerate(["Год","Валюта","Сумма","Выпусков"])} for i in range(self.maturity_table.rowCount())],"Акции":self.stock_rows,"Поиск эмитента":[{"Категория":r.get("Категория"),"Название":r.get("Название"),"Описание":r.get("Описание"),"Источник":r.get("Источник"),"URL":r.get("URL")} for r in self.web_rows]}
+        return {"Документы":[{"Файл":self.home_file.text(),"Страниц":len(self.pages_data),"Извлечено фактов":len(self.candidates)}],"Извлечённые данные":self.fact_rows(),"Сравнительный анализ":self.comparative_rows,"Источники и страницы":self.comparative_sources,"Оценка":self.valuation_rows,"Публичный долг":self.debt_rows,"Погашение долга":[{k:self.maturity_table.item(i,j).text() if self.maturity_table.item(i,j) else "" for j,k in enumerate(["Год","Валюта","Сумма","Выпусков"])} for i in range(self.maturity_table.rowCount())],"Акции":self.stock_rows,"Поиск эмитента":[{"Категория":r.get("Категория"),"Название":r.get("Название"),"Описание":r.get("Описание"),"Источник":r.get("Источник"),"URL":r.get("URL")} for r in self.web_rows]}
     def export_all(self):
         path,_=QFileDialog.getSaveFileName(self,"Экспорт всех разделов",str(OUTPUT_DIR/"IFRS_Analyzer.xlsx"),"Excel (*.xlsx)")
         if not path:return
@@ -335,5 +397,6 @@ class MainWindow(QMainWindow):
         except Exception as e:QMessageBox.critical(self,"Ошибка экспорта",str(e))
     def closeEvent(self,event):
         if self.worker and self.worker.isRunning():self.worker.wait(2000)
+        if hasattr(self,"multi_worker") and self.multi_worker.isRunning():self.multi_worker.wait(2000)
         if self.search_worker and self.search_worker.isRunning():self.search_worker.wait(2000)
         event.accept()
