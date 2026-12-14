@@ -38,7 +38,7 @@ STOCK_METRICS = {
 
 
 def _parse_number(raw):
-    s = raw.strip().replace("\\u00a0", "").replace(" ", "")
+    s = raw.strip().replace("\u00a0", "").replace(" ", "")
     if s in {"–", "-"}:
         return None
     negative = s.startswith("(") and s.endswith(")")
@@ -79,7 +79,7 @@ def _metric(label, statement_kind=None):
     )):
         return None
     if ("денежные средства и их эквиваленты" in low and
-            re.search(r"\\b(влияние|эффект|изменение|изменения)\\b", low)):
+            re.search(r"\b(влияние|эффект|изменение|изменения)\b", low)):
         return None
     if "совокупн" in low or "comprehensive" in low:
         if "profit_attributable_parent" in low:
@@ -102,7 +102,7 @@ def _periods(text, metric=None, statement_kind=None):
     low = (text or "").lower()
     kind = statement_kind or _statement_kind(text)
     is_stock = metric in STOCK_METRICS or (metric is None and kind == "balance")
-    date_match = re.search(r"на\\s+(30\\s+июня|31\\s+декабря)\\s+(20\\d{2})", low)
+    date_match = re.search(r"на\s+(30\s+июня|31\s+декабря)\s+(20\d{2})", low)
     if date_match:
         day_month = "30.06" if date_match.group(1).startswith("30") else "31.12"
         year = int(date_match.group(2))
@@ -110,10 +110,10 @@ def _periods(text, metric=None, statement_kind=None):
             return [f"{day_month}.{year}", f"31.12.{year - 1}"]
 
     annual_match = re.search(
-        r"за\\s+год.{0,140}?законч\\w*.{0,80}?(?:31\\s+декабря\\s+)?(20\\d{2})",
+        r"за\s+год.{0,140}?законч\w*.{0,80}?(?:31\s+декабря\s+)?(20\d{2})",
         low, re.S
     )
-    years = sorted({int(y) for y in re.findall(r"\\b(?:19|20)\\d{2}\\b", text or "")}, reverse=True)
+    years = sorted({int(y) for y in re.findall(r"\b(?:19|20)\d{2}\b", text or "")}, reverse=True)
     current = int(annual_match.group(1)) if annual_match else (years[0] if years else None)
     comparative = current - 1 if current else None
     if any(x in low for x in ("за шестимесячный период", "за 6 месяцев", "за шесть месяцев")):
@@ -137,7 +137,7 @@ def _periods(text, metric=None, statement_kind=None):
 def find_candidates(pages, pdf_path=None):
     """Extract labelled numeric rows with source page, statement-aware period and scale evidence."""
     results, seen = [], set()
-    document_unit = detect_unit("\\n".join(p.get("text", "") for p in pages))
+    document_unit = detect_unit("\n".join(p.get("text", "") for p in pages))
     for page in pages:
         text = page.get("text") or ""
         if not text.strip():
@@ -183,9 +183,9 @@ def find_candidates(pages, pdf_path=None):
                 metric = _metric(line, kind)
                 if not metric:
                     continue
-                line_for_numbers = re.sub(r"(?i)прим\\.?\\s*\\d+", "", line)
-                line_for_numbers = re.sub(r"(?i)(денежные средства и их эквиваленты)\\s+\\d\\s+", r"\\1 ", line_for_numbers)
-                tokens = re.findall(r"(?<!\\w)\\(?[-+]?\\d+(?:['’]\\d{3})*(?:[,.]\\d+)?\\)?(?!\\w)", line_for_numbers)
+                line_for_numbers = re.sub(r"(?i)прим\.?\s*\d+", "", line)
+                line_for_numbers = re.sub(r"(?i)(денежные средства и их эквиваленты)\s+\d\s+", r"\1 ", line_for_numbers)
+                tokens = re.findall(r"(?<!\w)\(?[-+]?\d+(?:['’]\d{3})*(?:[,.]\d+)?\)?(?!\w)", line_for_numbers)
                 parsed = [_parse_number(token) for token in tokens]
                 parsed = [value for value in parsed if value is not None]
                 for idx, value in enumerate(parsed[:2]):
