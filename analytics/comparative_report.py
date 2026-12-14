@@ -24,24 +24,24 @@ FLOW_METRICS = {
 
 def _period_key(value):
     s = str(value or "")
-    m = re.fullmatch(r"FY(20\\d{2})", s)
+    m = re.fullmatch(r"FY(20\d{2})", s)
     if m: return (int(m.group(1)), 12, 1)
-    m = re.search(r"(?:1П|9М|3М)\\s*(20\\d{2})", s)
+    m = re.search(r"(?:1П|9М|3М)\s*(20\d{2})", s)
     if m: return (int(m.group(1)), {"3М":3,"1П":6,"9М":9}[s[:2]], 1)
-    m = re.search(r"(\\d{2})\\.(\\d{2})\\.(20\\d{2})", s)
+    m = re.search(r"(\d{2})\.(\d{2})\.(20\d{2})", s)
     if m:return (int(m.group(3)),int(m.group(2)),0)
-    m = re.search(r"(20\\d{2})",s)
+    m = re.search(r"(20\d{2})",s)
     return (int(m.group(1)),0,0) if m else (0,0,0)
 
 
 def _previous_period(period, periods, is_flow):
     """Like-for-like prior year for flows; prior available snapshot for balances."""
     if is_flow:
-        m = re.fullmatch(r"(1П|9М|3М)\\s+(20\\d{2})", str(period))
+        m = re.fullmatch(r"(1П|9М|3М)\s+(20\d{2})", str(period))
         if m: return f"{m.group(1)} {int(m.group(2)) - 1}"
-        m = re.fullmatch(r"FY(20\\d{2})", str(period))
+        m = re.fullmatch(r"FY(20\d{2})", str(period))
         if m: return f"FY{int(m.group(1)) - 1}"
-        m = re.fullmatch(r"(20\\d{2})", str(period))
+        m = re.fullmatch(r"(20\d{2})", str(period))
         if m: return str(int(m.group(1)) - 1)
         return None
     try:
@@ -60,9 +60,9 @@ def _add_deltas(row, values, periods, is_flow):
 
 
 def _matching_snapshot(period):
-    m = re.fullmatch(r"1П\\s+(20\\d{2})", str(period))
+    m = re.fullmatch(r"1П\s+(20\d{2})", str(period))
     if m: return f"30.06.{m.group(1)}"
-    m = re.fullmatch(r"FY(20\\d{2})", str(period))
+    m = re.fullmatch(r"FY(20\d{2})", str(period))
     if m: return f"31.12.{m.group(1)}"
     return None
 
