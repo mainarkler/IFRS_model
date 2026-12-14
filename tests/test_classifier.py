@@ -11,3 +11,14 @@ def test_instant_period_uses_comparative_year():
 
 def test_number_parsing_parentheses_and_decimal_comma():
     assert _parse_number("(1 234,5)") == -1234.5
+
+
+def test_number_parsing_apostrophe_thousands_separator():
+    assert _parse_number("1'445'593") == 1445593.0
+    assert _parse_number("(107'183)") == -107183.0
+
+
+def test_annual_period_uses_statement_year_not_audit_date():
+    from core.ifrs_classifier import _periods
+    text = "Отчет о прибылях и убытках за год, закончившийся 31 декабря 2025 г. Аудиторское заключение 10 февраля 2026 года"
+    assert _periods(text) == ["31.12.2025", "31.12.2024"]
