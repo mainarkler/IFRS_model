@@ -32,7 +32,7 @@ jobs:
 
       - name: Build single-file Windows application
         run: |
-          pyinstaller --noconfirm --clean --onefile --windowed --name IFRSAnalyzer --collect-all PySide6 --collect-all fitz main.py
+          pyinstaller --noconfirm --clean --onefile --windowed --name IFRSAnalyzer  main.py
 
       - name: Verify executable exists
         shell: pwsh
