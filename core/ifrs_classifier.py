@@ -233,8 +233,19 @@ def find_candidates(pages, pdf_path=None):
                 rows = []
 
         periods = _periods(text, statement_kind=kind)
+        section = ""
         for _, label, cells in rows:
+            label_low = " ".join((label or "").lower().split())
+            if "долгосрочные обязательства" in label_low:
+                section = "noncurrent"
+            elif "краткосрочные обязательства" in label_low:
+                section = "current"
             metric = _metric(label, kind)
+            if metric is None and kind == "balance" and "кредиты и займы" in label_low:
+                if section == "noncurrent":
+                    metric = "borrowings_noncurrent"
+                elif section == "current":
+                    metric = "borrowings_current"
             if not metric:
                 continue
             values = _extract_numeric_cells(cells)
