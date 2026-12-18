@@ -114,7 +114,9 @@ def extract_visual_rows(pdf_path: str, page_number: int):
     rows, pending_labels = [], []
     for y, label, cells in raw_rows:
         if label and not cells:
-            if rows and y - rows[-1][0] <= 16:
+            # Lowercase fragments are usually the continuation of the previous row label
+            # (e.g. "участки", "покупателями", "нематериальных активов").
+            if rows and label[:1].islower() and y - rows[-1][0] <= 36:
                 rows[-1][1] = (rows[-1][1] + " " + label).strip()
             else:
                 pending_labels.append((y, label))
