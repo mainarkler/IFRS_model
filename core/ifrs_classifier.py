@@ -229,8 +229,9 @@ def find_candidates(pages, pdf_path=None):
             try:
                 from core.pdf_parser import extract_visual_rows
                 rows = extract_visual_rows(pdf_path, page["page"])
-            except Exception:
+            except Exception as exc:
                 rows = []
+                page["parser_error"] = str(exc)
         if page.get("ocr_used") and page.get("ocr_rows"):
             rows = page["ocr_rows"]
 
