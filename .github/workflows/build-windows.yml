@@ -31,6 +31,9 @@ jobs:
         shell: pwsh
         run: ./scripts/prepare_tesseract.ps1
 
+      - name: Run Tesseract OCR smoke test
+        run: python scripts/test_tesseract.py
+
       - name: Check Python syntax
         run: python -m compileall -q .
 
