@@ -114,7 +114,10 @@ def extract_visual_rows(pdf_path: str, page_number: int):
     rows, pending_labels = [], []
     for y, label, cells in raw_rows:
         if label and not cells:
-            pending_labels.append((y, label))
+            if rows and y - rows[-1][0] <= 16:
+                rows[-1][1] = (rows[-1][1] + " " + label).strip()
+            else:
+                pending_labels.append((y, label))
             continue
         if cells:
             nearby = [s for py, s in pending_labels if abs(y - py) <= 16]
