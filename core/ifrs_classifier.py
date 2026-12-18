@@ -17,7 +17,7 @@ METRIC_TERMS = {
     "cost_of_sales": ["себестоимость продаж", "cost of sales"],
     "gross_profit": ["валовая прибыль", "gross profit"],
     "operating_profit": [
-        "прибыль от операционной деятельности", "операционная прибыль",
+        "прибыль от операционной деятельности", "операционная прибыль", "результаты операционной деятельности",
         "operating profit", "operating income", "ebit",
     ],
     "depreciation_amortization": [
@@ -40,7 +40,7 @@ METRIC_TERMS = {
     "borrowings_noncurrent": ["долгосрочные кредиты и займы", "долгосрочные кредиты", "долгосрочные заемные средства", "non-current borrowings", "long-term borrowings"],
     "lease_liabilities": ["обязательства по аренде", "lease liabilities"],
     "nci": ["неконтролирующая доля", "non-controlling interests"],
-    "operating_cash_flow": ["чистые денежные потоки от операционной деятельности", "чистые денежные потоки использованные в операционной деятельности", "net cash from operating activities", "net cash generated from operating activities"],
+    "operating_cash_flow": ["чистый поток денежных средств, использованный в операционной деятельности", "чистый поток денежных средств от операционной деятельности", "чистые денежные потоки от операционной деятельности", "чистые денежные потоки использованные в операционной деятельности", "net cash from operating activities", "net cash generated from operating activities"],
     "capex": ["приобретение основных средств", "purchase of property, plant"],
 }
 
@@ -88,6 +88,8 @@ def _statement_kind(text):
     if any(x in head for x in (
         "отчет о прибылях и убытках", "отчёт о прибылях и убытках",
         "отчет о совокупном доходе", "отчёт о совокупном доходе",
+        "отчет о прибыли или убытке", "отчёт о прибыли или убытке",
+        "прибыли или убытке и прочем совокупном доходе",
         "statement of profit or loss", "statement of comprehensive income"
     )):
         return "income"
