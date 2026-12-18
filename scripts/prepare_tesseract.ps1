@@ -11,12 +11,13 @@ New-Item -ItemType Directory -Force -Path $vendor | Out-Null
 
 $installerUrl = "https://digi.bib.uni-mannheim.de/tesseract/tesseract-ocr-w64-setup-5.4.0.20240606.exe"
 Invoke-WebRequest -Uri $installerUrl -OutFile $installer
-Start-Process -FilePath $installer -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$installDir") -Wait -NoNewWindow
+$process = Start-Process -FilePath $installer -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$installDir") -Wait -PassThru -NoNewWindow
+if ($process.ExitCode -ne 0) { throw "Tesseract installer failed with exit code $($process.ExitCode)" }
 
 $exe = Join-Path $installDir "tesseract.exe"
 if (!(Test-Path $exe)) { throw "Tesseract installer did not create tesseract.exe at $exe" }
 Copy-Item $exe $vendor
-Get-ChildItem $installDir -Filter "*.dll" -File | Copy-Item -Destination $vendor
+Get-ChildItem $installDir -Filter "*.dll" -File -Recurse | Copy-Item -Destination $vendor
 Get-ChildItem $installDir -Directory | Where-Object { $_.Name -in @("configs", "tessconfigs") } | Copy-Item -Destination $vendor -Recurse
 
 $tessdata = Join-Path $vendor "tessdata"
