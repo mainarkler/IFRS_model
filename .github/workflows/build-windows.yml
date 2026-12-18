@@ -27,12 +27,16 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Prepare bundled Tesseract OCR (Russian + English)
+        shell: pwsh
+        run: ./scripts/prepare_tesseract.ps1
+
       - name: Check Python syntax
         run: python -m compileall -q .
 
       - name: Build single-file Windows application
         run: |
-          pyinstaller --noconfirm --clean --onefile --windowed --name IFRSAnalyzer  main.py
+          pyinstaller --noconfirm --clean --onefile --windowed --name IFRSAnalyzer --add-data "vendor/tesseract;tesseract" main.py
 
       - name: Verify executable exists
         shell: pwsh
