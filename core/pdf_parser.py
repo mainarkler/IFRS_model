@@ -165,9 +165,9 @@ def extract_ocr_rows(image, languages="rus+eng"):
         words.sort(key=lambda item: item[0])
         groups, labels = [], []
         for x0, x1, token in words:
-            numeric = bool(re.fullmatch(r"[(){}0-9,.'’\\-–—]+", token))
+            numeric = bool(re.fullmatch(r"[(){}0-9,.'’–—-]+", token))
             if numeric:
-                if groups and x0 - groups[-1][-1][1] <= 24:
+                if groups and x0 - groups[-1][-1][1] <= 16:
                     groups[-1].append((x0, x1, token))
                 else:
                     groups.append([(x0, x1, token)])
@@ -185,7 +185,7 @@ def extract_ocr_rows(image, languages="rus+eng"):
             clusters.append([x])
         else:
             clusters[-1].append(x)
-    centers = [sum(group) / len(group) for group in clusters if len(group) >= 3]
+    centers = [sum(group) / len(group) for group in clusters if len(group) >= 5]
     value_centers = centers[-2:] if len(centers) >= 2 else centers
     if not value_centers:
         return []
