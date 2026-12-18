@@ -233,19 +233,14 @@ def find_candidates(pages, pdf_path=None):
                 rows = []
 
         periods = _periods(text, statement_kind=kind)
-        section = ""
         for _, label, cells in rows:
             label_low = " ".join((label or "").lower().split())
-            if "долгосрочные обязательства" in label_low:
-                section = "noncurrent"
-            elif "краткосрочные обязательства" in label_low:
-                section = "current"
             metric = _metric(label, kind)
             if metric is None and kind == "balance" and "кредиты и займы" in label_low:
-                if section == "noncurrent":
-                    metric = "borrowings_noncurrent"
-                elif section == "current":
-                    metric = "borrowings_current"
+                # In the standard IFRS balance-sheet layout long-term borrowings
+                # precede the long-term subtotal, followed by short-term borrowings.
+                metric = "borrowings_noncurrent" if generic_borrowings_seen == 0 else "borrowings_current"
+                generic_borrowings_seen += 1
             if not metric:
                 continue
             values = _extract_numeric_cells(cells)
