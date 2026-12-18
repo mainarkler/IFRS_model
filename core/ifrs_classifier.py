@@ -231,7 +231,10 @@ def find_candidates(pages, pdf_path=None):
                 rows = extract_visual_rows(pdf_path, page["page"])
             except Exception:
                 rows = []
+        if page.get("ocr_used") and page.get("ocr_rows"):
+            rows = page["ocr_rows"]
 
+        extraction_method = "ocr_geometry" if page.get("ocr_used") else "pdf_geometry"
         periods = _periods(text, statement_kind=kind)
         for _, label, cells in rows:
             label_low = " ".join((label or "").lower().split())
@@ -250,7 +253,7 @@ def find_candidates(pages, pdf_path=None):
             for idx, value in enumerate(values[:2]):
                 period = metric_periods[idx] if idx < len(metric_periods) else "Период не определен"
                 fact = _fact(metric, label, value, period, page["page"], kind,
-                             page_unit, label + " | " + " | ".join(cells), "pdf_geometry")
+                             page_unit, label + " | " + " | ".join(cells), extraction_method)\n                if page.get("ocr_used"):\n                    fact["status"] = "ocr_needs_review"
                 key = (metric, period, value, page["page"], label)
                 if key not in seen:
                     seen.add(key)
