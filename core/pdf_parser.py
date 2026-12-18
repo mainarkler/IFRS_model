@@ -17,6 +17,7 @@ def extract_pdf_pages(pdf_path: str, ocr: bool = False, languages: str = "rus+en
             text = page.get_text("text") or ""
             ocr_used = False
             ocr_error = None
+            ocr_rows = []
             if ocr and len(text.strip()) < 30:
                 try:
                     from core.ocr import image_to_text
