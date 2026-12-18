@@ -106,7 +106,7 @@ def extract_visual_rows(pdf_path: str, page_number: int):
                     cells.append(value)
             else:
                 labels.append(value)
-        raw_rows.append([sum(y for y, _, _ in cluster["parts"]) / len(cluster["parts"]),
+        raw_rows.append([cluster["last_y"],
                          " ".join(labels).strip(), cells])
 
     # Join wrapped labels and value fragments. This also handles table labels whose
