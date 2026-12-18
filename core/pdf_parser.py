@@ -164,7 +164,7 @@ def extract_ocr_rows(image, languages="rus+eng"):
         words.sort(key=lambda item: item[0])
         groups, labels = [], []
         for x0, x1, token in words:
-            numeric = bool(re.fullmatch(r"[()\\[\\]{}0-9,.'’\\-–—]+", token))
+            numeric = bool(re.fullmatch(r"[(){}0-9,.'’\\-–—]+", token))
             if numeric:
                 if groups and x0 - groups[-1][-1][1] <= 24:
                     groups[-1].append((x0, x1, token))
