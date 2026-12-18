@@ -1,9 +1,16 @@
-"""PDF text and layout extraction for IFRS statements."""
+"""PDF text and layout extraction for IFRS statements.
+
+Rows are reconstructed from visual text positions. Footnote/reference columns are
+excluded from financial values; wrapped labels are joined to their numeric row.
+"""
 import re
 import fitz
 
 
-def extract_pdf_pages(pdf_path: str, ocr: bool = False, languages: str = "rus+eng", dpi: int = 250):
+_NUMERIC = re.compile(r"[\(\[]?[-+]?\d[\d\s'’]*(?:[,.]\d+)?[\)\]]?")
+
+
+def extract_pdf_pages(pdf_path: str, ocr: bool = False, languages: str = "rus+eng", dpi: int = 300):
     pages = []
     with fitz.open(pdf_path) as doc:
         for index, page in enumerate(doc):
@@ -21,6 +28,8 @@ def extract_pdf_pages(pdf_path: str, ocr: bool = False, languages: str = "rus+en
                     if recognized.strip():
                         text = recognized
                         ocr_used = True
+                    else:
+                        ocr_error = "OCR не распознал текст на странице"
                 except Exception as exc:
                     ocr_error = str(exc)
             pages.append({
@@ -35,15 +44,34 @@ def _is_numeric_fragment(value):
     value = (value or "").strip().replace("\u00a0", " ")
     if not value:
         return False
-    if re.fullmatch(r"[–—-]", value):
+    if value in {"–", "—", "-"}:
         return True
-    # Footnote-only fragments are not numeric cells.
     value = re.sub(r"(?i)(?:прим\.?|note)\s*\d+", "", value).strip()
-    return bool(re.fullmatch(r"[\(\[]?[-+]?\d[\d\s'’]*(?:[,.]\d+)?[\)\]]?", value))
+    return bool(_NUMERIC.fullmatch(value))
+
+
+def _numeric_columns(fragments):
+    """Find aligned numeric columns and discard the leftmost note/reference column."""
+    xs = sorted(x for _, x, value in fragments if _is_numeric_fragment(value))
+    if not xs:
+        return None
+    clusters = []
+    for x in xs:
+        if not clusters or x - clusters[-1][-1] > 28:
+            clusters.append([x])
+        else:
+            clusters[-1].append(x)
+    centers = [sum(group) / len(group) for group in clusters if len(group) >= 2]
+    if len(centers) >= 3:
+        # IFRS statement pages commonly have a note column followed by two value columns.
+        return centers[-2] - 18
+    if len(centers) == 2:
+        return centers[0] - 18
+    return None
 
 
 def extract_visual_rows(pdf_path: str, page_number: int):
-    """Return (y, label, cells) rows using adaptive numeric-column detection."""
+    """Return (y, label, cells); values are ordered left-to-right, note refs excluded."""
     with fitz.open(pdf_path) as doc:
         page = doc[page_number - 1]
         fragments = []
@@ -57,45 +85,49 @@ def extract_visual_rows(pdf_path: str, page_number: int):
                     continue
                 x0, y0, x1, y1 = line.get("bbox", (0, 0, 0, 0))
                 fragments.append(((y0 + y1) / 2, x0, value))
-
         if not fragments:
             return []
-
-        numeric_x = sorted(x for _, x, value in fragments if _is_numeric_fragment(value))
-        if numeric_x:
-            # First numeric column is the boundary between row labels and values.
-            label_boundary = max(120.0, numeric_x[0] - 12.0)
-        else:
-            label_boundary = page.rect.width * 0.48
+        value_boundary = _numeric_columns(fragments)
 
     clusters = []
     for y, x, value in sorted(fragments, key=lambda item: item[0]):
-        if not clusters or y - clusters[-1]["last_y"] > 4.0:
+        if not clusters or y - clusters[-1]["last_y"] > 4.5:
             clusters.append({"last_y": y, "parts": [(x, value)]})
         else:
             clusters[-1]["last_y"] = y
             clusters[-1]["parts"].append((x, value))
 
-    rows = []
+    raw_rows = []
     for cluster in clusters:
-        parts = sorted(cluster["parts"], key=lambda item: item[0])
         labels, cells = [], []
-        for x, value in parts:
-            if x < label_boundary and not _is_numeric_fragment(value):
-                labels.append(value)
-            elif _is_numeric_fragment(value):
-                cells.append(value)
-            elif x < label_boundary:
-                labels.append(value)
+        for x, value in sorted(cluster["parts"], key=lambda item: item[0]):
+            if _is_numeric_fragment(value):
+                if value_boundary is None or x >= value_boundary:
+                    cells.append(value)
             else:
-                # A non-numeric right-side fragment may be a split label or note;
-                # preserve it in the source label rather than interpreting it as data.
                 labels.append(value)
-        label = " ".join(labels).strip()
-        if label or cells:
-            rows.append((sum_y := 0.0, label, cells))
-            rows[-1] = (sum(y for y, _, _ in cluster["parts"]) / len(cluster["parts"]), label, cells)
-    return rows
+        raw_rows.append([sum(y for y, _, _ in cluster["parts"]) / len(cluster["parts"]),
+                         " ".join(labels).strip(), cells])
+
+    # Join wrapped labels and value fragments. This also handles table labels whose
+    # last word is on the baseline immediately above/below the numeric cells.
+    rows, pending_labels = [], []
+    for y, label, cells in raw_rows:
+        if label and not cells:
+            pending_labels.append((y, label))
+            continue
+        if cells:
+            nearby = [s for py, s in pending_labels if abs(y - py) <= 16]
+            label = " ".join(nearby + ([label] if label else [])).strip()
+            pending_labels = [(py, s) for py, s in pending_labels if abs(y - py) > 16]
+            if not label and rows and y - rows[-1][0] <= 12:
+                rows[-1][2].extend(cells)
+            elif label:
+                rows.append([y, label, cells])
+        elif label:
+            rows.append([y, label, []])
+
+    return [(y, label, cells) for y, label, cells in rows if label and cells]
 
 
 def pdf_needs_ocr(pages, min_chars_per_page=30):
