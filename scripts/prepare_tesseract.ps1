@@ -30,6 +30,9 @@ foreach ($language in @("eng", "rus")) {
 if (!(Test-Path (Join-Path $tessdata "eng.traineddata")) -or !(Test-Path (Join-Path $tessdata "rus.traineddata"))) {
     throw "Required Tesseract language data was not downloaded"
 }
-& (Join-Path $vendor "tesseract.exe") --list-langs --tessdata-dir $tessdata
+$languages = & (Join-Path $vendor "tesseract.exe") --list-langs --tessdata-dir $tessdata
 if ($LASTEXITCODE -ne 0) { throw "Bundled Tesseract verification failed" }
+if (($languages -notcontains "eng") -or ($languages -notcontains "rus")) {
+    throw "Tesseract is missing one of required language models: rus, eng"
+}
 Write-Host "Bundled Tesseract prepared: $vendor"
