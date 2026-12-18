@@ -253,7 +253,9 @@ def find_candidates(pages, pdf_path=None):
             for idx, value in enumerate(values[:2]):
                 period = metric_periods[idx] if idx < len(metric_periods) else "Период не определен"
                 fact = _fact(metric, label, value, period, page["page"], kind,
-                             page_unit, label + " | " + " | ".join(cells), extraction_method)\n                if page.get("ocr_used"):\n                    fact["status"] = "ocr_needs_review"
+                             page_unit, label + " | " + " | ".join(cells), extraction_method)
+                if page.get("ocr_used"):
+                    fact["status"] = "ocr_needs_review"
                 key = (metric, period, value, page["page"], label)
                 if key not in seen:
                     seen.add(key)
@@ -261,7 +263,7 @@ def find_candidates(pages, pdf_path=None):
 
         # OCR text has no reliable cell geometry. Accept only obvious statement pages
         # and mark every resulting fact for manual validation.
-        if page.get("ocr_used"):
+        if page.get("ocr_used") and not page.get("ocr_rows"):
             for line in text.splitlines():
                 line = line.strip()
                 metric = _metric(line, kind)
