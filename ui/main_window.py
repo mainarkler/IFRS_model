@@ -37,7 +37,8 @@ class MultiPdfWorker(QThread):
                 pages=extract_pdf_pages(path,ocr=True)
                 facts=find_candidates(pages,path)
                 ocr_errors=[{"page":p["page"],"error":p.get("ocr_error")} for p in pages if p.get("ocr_error")]
-                documents.append({"name":Path(path).name,"path":path,"pages":len(pages),"candidates":facts,"issuer":detect_issuer(pages),"ocr_errors":ocr_errors})
+                parser_errors=[{"page":p["page"],"error":p.get("parser_error")} for p in pages if p.get("parser_error")]
+                documents.append({"name":Path(path).name,"path":path,"pages":len(pages),"candidates":facts,"issuer":detect_issuer(pages),"ocr_errors":ocr_errors,"parser_errors":parser_errors})
             self.done.emit(documents)
         except Exception as exc: self.failed.emit(str(exc))
 
@@ -130,10 +131,13 @@ class MainWindow(QMainWindow):
         warnings=report["warnings"]
         if len(issuers)>1: warnings.insert(0,"В PDF распознаны разные компании; не объединяйте показатели до проверки.")
         ocr_errors=[f'{d["name"]}, стр. {x["page"]}: {x["error"]}' for d in documents for x in d.get("ocr_errors",[])]
+        parser_errors=[f'{d["name"]}, стр. {x["page"]}: ошибка разбора таблицы: {x["error"]}' for d in documents for x in d.get("parser_errors",[])]
         if not all_facts:
             warnings.insert(0,"Не извлечено ни одного финансового показателя. Проверьте текстовый слой PDF и установку Tesseract OCR.")
         if ocr_errors:
             warnings.extend(ocr_errors[:5])
+        if parser_errors:
+            warnings.extend(parser_errors[:5])
         self.report_status.setText("Документов: {}; найдено строк-кандидатов: {}.".format(len(documents),len(all_facts)))
         self.report_warnings.setText("Замечания: "+"; ".join(warnings[:8]) if warnings else "Извлечение завершено. Пустые ячейки означают отсутствие необходимых исходных данных, а не ноль.")
         self.home_file.setText("Загружено отчётов: "+str(len(documents)))
