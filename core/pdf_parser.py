@@ -28,14 +28,16 @@ def extract_pdf_pages(pdf_path: str, ocr: bool = False, languages: str = "rus+en
                     if recognized.strip():
                         text = recognized
                         ocr_used = True
+                        ocr_rows = extract_ocr_rows(image, languages=languages)
                     else:
+                        ocr_rows = []
                         ocr_error = "OCR не распознал текст на странице"
                 except Exception as exc:
                     ocr_error = str(exc)
             pages.append({
                 "page": index + 1, "text": text, "width": float(page.rect.width),
                 "height": float(page.rect.height), "is_image_only": len(text.strip()) < 30,
-                "ocr_used": ocr_used, "ocr_error": ocr_error,
+                "ocr_used": ocr_used, "ocr_error": ocr_error, "ocr_rows": ocr_rows,
             })
     return pages
 
@@ -134,6 +136,87 @@ def extract_visual_rows(pdf_path: str, page_number: int):
 
     return [(y, label, cells) for y, label, cells in rows if label and cells]
 
+
+def extract_ocr_rows(image, languages="rus+eng"):
+    """Read scanned statement tables with OCR word coordinates, not plain text lines."""
+    try:
+        import pytesseract
+        from pytesseract import Output
+    except ImportError as exc:
+        raise RuntimeError("Для OCR установите pytesseract и Tesseract OCR") from exc
+
+    data = pytesseract.image_to_data(
+        image, lang=languages, config="--psm 6", output_type=Output.DICT
+    )
+    lines = {}
+    numeric_groups = []
+    for i, raw in enumerate(data.get("text", [])):
+        token = (raw or "").strip()
+        if not token:
+            continue
+        key = (data["block_num"][i], data["par_num"][i], data["line_num"][i])
+        x0 = int(data["left"][i])
+        x1 = x0 + int(data["width"][i])
+        lines.setdefault(key, []).append((x0, x1, token))
+
+    prepared = []
+    for words in lines.values():
+        words.sort(key=lambda item: item[0])
+        groups, labels = [], []
+        for x0, x1, token in words:
+            numeric = bool(re.fullmatch(r"[()\\[\\]{}0-9,.'’\\-–—]+", token))
+            if numeric:
+                if groups and x0 - groups[-1][-1][1] <= 24:
+                    groups[-1].append((x0, x1, token))
+                else:
+                    groups.append([(x0, x1, token)])
+            else:
+                labels.append((x0, token))
+        for group in groups:
+            numeric_groups.append(sum(item[0] for item in group) / len(group))
+        prepared.append((groups, labels))
+
+    # Frequent right-side alignments are the financial value columns. Isolated
+    # numbers in the note column, page number, and footnote markers are excluded.
+    clusters = []
+    for x in sorted(numeric_groups):
+        if not clusters or x - clusters[-1][-1] > 45:
+            clusters.append([x])
+        else:
+            clusters[-1].append(x)
+    centers = [sum(group) / len(group) for group in clusters if len(group) >= 3]
+    value_centers = centers[-2:] if len(centers) >= 2 else centers
+    if not value_centers:
+        return []
+    label_boundary = value_centers[0] - 35
+
+    raw_rows = []
+    for groups, labels in prepared:
+        cells = []
+        for group in groups:
+            center = sum(item[0] for item in group) / len(group)
+            if min(abs(center - column) for column in value_centers) <= 85:
+                cells.append(" ".join(item[2] for item in group))
+        label = " ".join(token for x, token in sorted(labels) if x < label_boundary)
+        if label or cells:
+            raw_rows.append([0.0, label.strip(), cells])
+
+    # Join wrapped lowercase labels to the preceding row; uppercase new labels
+    # are held for the following numeric row.
+    rows, pending = [], []
+    for _, label, cells in raw_rows:
+        if label and not cells:
+            if rows and label[:1].islower():
+                rows[-1][1] = (rows[-1][1] + " " + label).strip()
+            else:
+                pending.append(label)
+            continue
+        if cells:
+            label = " ".join(pending + ([label] if label else [])).strip()
+            pending = []
+            if label:
+                rows.append([0.0, label, cells])
+    return [(y, label, cells) for y, label, cells in rows if label and cells]
 
 def pdf_needs_ocr(pages, min_chars_per_page=30):
     return [p["page"] for p in pages if len((p.get("text") or "").strip()) < min_chars_per_page]
