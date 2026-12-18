@@ -143,11 +143,15 @@ def extract_ocr_rows(image, languages="rus+eng"):
     try:
         import pytesseract
         from pytesseract import Output
-    except ImportError as exc:
-        raise RuntimeError("Для OCR установите pytesseract и Tesseract OCR") from exc
+        from core.tesseract_runtime import configure_tesseract
+        _, tessdata = configure_tesseract()
+    except Exception as exc:
+        raise RuntimeError(f"Не удалось инициализировать Tesseract OCR: {exc}") from exc
 
     data = pytesseract.image_to_data(
-        image, lang=languages, config="--psm 6", output_type=Output.DICT
+        image, lang=languages,
+        config=f'--psm 6 --tessdata-dir "{tessdata}"',
+        output_type=Output.DICT
     )
     lines = {}
     numeric_groups = []
